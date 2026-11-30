@@ -45,6 +45,31 @@ type RetryableRequestConfig = InternalAxiosRequestConfig & {
 };
 
 let refreshPromise: Promise<boolean> | null = null;
+const AUTH_CHANNEL_NAME = "crm_auth_channel";
+let authChannel: BroadcastChannel | null = null;
+
+if (typeof window !== "undefined") {
+	if (typeof BroadcastChannel !== "undefined") {
+		authChannel = new BroadcastChannel(AUTH_CHANNEL_NAME);
+		authChannel.onmessage = (event) => {
+			if (event.data?.type === "SESSION_CLEARED") {
+				clearClientSession({ broadcast: false });
+				const path = window.location.pathname;
+				if (!path.startsWith("/sign-in")) {
+					window.location.assign("/sign-in");
+				}
+			}
+		};
+	}
+	window.addEventListener("storage", (event) => {
+		if (event.key === "crm_access_token" && event.newValue === null) {
+			const path = window.location.pathname;
+			if (!path.startsWith("/sign-in")) {
+				window.location.assign("/sign-in");
+			}
+		}
+	});
+}
 
 function readCookie(name: string): string | null {
 	if (typeof window === "undefined") return null;
@@ -57,7 +82,8 @@ function readCookie(name: string): string | null {
 
 function writeCookie(name: string, value: string, maxAgeSeconds = 604800) {
 	if (typeof window === "undefined") return;
-	document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${maxAgeSeconds}; SameSite=Lax`;
+	const secureAttr = window.location.protocol === "https:" ? "; Secure" : "";
+	document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${maxAgeSeconds}; SameSite=Lax${secureAttr}`;
 }
 
 function deleteCookie(name: string) {
@@ -65,7 +91,53 @@ function deleteCookie(name: string) {
 	document.cookie = `${name}=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
 }
 
-export function clearClientSession() {
+function readStoredValue(key: string): string | null {
+	if (typeof window === "undefined") return null;
+	try {
+		const local = localStorage.getItem(key);
+		if (local && local.trim()) return local;
+	} catch {}
+	return readCookie(key);
+}
+
+function storeRefreshedSession(payload: any, fallbackRefreshToken: string): string | null {
+	const newAccessToken = payload?.accessToken || payload?.token || null;
+	const newRefreshToken = payload?.refreshToken || fallbackRefreshToken;
+	const newSessionId = payload?.sessionId;
+	const companyId = payload?.company?.id;
+
+	if (!newAccessToken) {
+		return null;
+	}
+
+	writeCookie("crm_access_token", newAccessToken, 604800);
+	if (newRefreshToken) {
+		writeCookie("crm_refresh_token", newRefreshToken, 2592000);
+	}
+	if (newSessionId) {
+		writeCookie("crm_session_id", String(newSessionId), 2592000);
+	}
+	if (companyId != null) {
+		writeCookie("crm_company_id", String(companyId), 2592000);
+	}
+
+	try {
+		localStorage.setItem("crm_access_token", newAccessToken);
+		if (newRefreshToken) {
+			localStorage.setItem("crm_refresh_token", newRefreshToken);
+		}
+		if (newSessionId) {
+			localStorage.setItem("crm_session_id", String(newSessionId));
+		}
+		if (companyId != null) {
+			localStorage.setItem("crm_company_id", String(companyId));
+		}
+	} catch {}
+
+	return newAccessToken;
+}
+
+export function clearClientSession(options: { broadcast?: boolean } = { broadcast: true }) {
 	if (typeof window === "undefined") return;
 	deleteCookie("crm_access_token");
 	deleteCookie("crm_refresh_token");
@@ -82,98 +154,125 @@ export function clearClientSession() {
 		localStorage.removeItem("crm_user_profile");
 		localStorage.removeItem("crm_is_complete_setup");
 	} catch {}
+	if (options.broadcast !== false && authChannel) {
+		try {
+			authChannel.postMessage({ type: "SESSION_CLEARED" });
+		} catch {}
+	}
+}
+
+async function callSingleRefreshEndpoint(refreshToken: string): Promise<"ok" | "conflict" | "invalid" | "error"> {
+	const endpoint = `${constructedBaseUrl}/auth/refresh-token`;
+	try {
+		const res = await fetch(endpoint, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({ refreshToken }),
+			credentials: "include",
+		});
+
+		if (res.ok) {
+			const json = await res.json().catch(() => null);
+			const payload = json?.data || json;
+			const savedToken = storeRefreshedSession(payload, refreshToken);
+			return savedToken ? "ok" : "invalid";
+		}
+
+		if (res.status === 409) {
+			return "conflict";
+		}
+
+		if (res.status === 401 || res.status === 403) {
+			return "invalid";
+		}
+
+		return "error";
+	} catch {
+		return "error";
+	}
 }
 
 /**
- * Executes token refresh via POST /api/auth/refresh-token and candidate endpoints.
+ * Executes token refresh via a single canonical endpoint under a cross-tab lock.
  * Returns true if new accessToken was obtained; false if refreshToken is expired or invalid.
  */
-async function performRefreshToken(): Promise<boolean> {
+async function performRefreshToken(failedAccessToken?: string): Promise<boolean> {
 	if (typeof window === "undefined") return false;
 
-	let refreshToken = readCookie("crm_refresh_token");
-	if (!refreshToken) {
-		try {
-			refreshToken = localStorage.getItem("crm_refresh_token");
-		} catch {}
-	}
+	const runUnderLock = async (): Promise<boolean> => {
+		const latestAccessToken = readStoredValue("crm_access_token");
+		if (
+			failedAccessToken &&
+			latestAccessToken &&
+			latestAccessToken !== failedAccessToken
+		) {
+			return true;
+		}
 
-	// If no refresh token exists at all, immediately clear session
-	if (!refreshToken || !refreshToken.trim()) {
-		clearClientSession();
-		return false;
-	}
+		const refreshToken = readStoredValue("crm_refresh_token");
+		if (!refreshToken || !refreshToken.trim()) {
+			clearClientSession();
+			return false;
+		}
 
-	// 1. Call candidate API endpoints
-	const endpoints = [
-		`${constructedBaseUrl}/auth/refresh-token`,
-		"/api/v1/auth/refresh-token",
-		"/api/auth/refresh-token",
-	];
+		const outcome = await callSingleRefreshEndpoint(refreshToken);
+		if (outcome === "ok") {
+			return true;
+		}
 
-	for (const ep of endpoints) {
-		try {
-			const res = await fetch(ep, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-				},
-				body: JSON.stringify({ refreshToken }),
-				credentials: "include",
-			});
-
-			if (res.ok) {
-				const json = await res.json().catch(() => null);
-				const payload = json?.data || json;
-				const newAccessToken = payload?.accessToken || payload?.token;
-				const newRefreshToken = payload?.refreshToken || refreshToken;
-				const companyId = payload?.company?.id;
-
-				if (newAccessToken) {
-					writeCookie("crm_access_token", newAccessToken, 604800); // 7 days
-					if (newRefreshToken) {
-						writeCookie("crm_refresh_token", newRefreshToken, 2592000); // 30 days
-					}
-					if (companyId != null) {
-						writeCookie("crm_company_id", String(companyId), 2592000);
-					}
-
-					try {
-						localStorage.setItem("crm_access_token", newAccessToken);
-						if (newRefreshToken) {
-							localStorage.setItem("crm_refresh_token", newRefreshToken);
-						}
-						if (companyId != null) {
-							localStorage.setItem("crm_company_id", String(companyId));
-						}
-					} catch {}
-
+		if (outcome === "conflict") {
+			await new Promise((resolve) => setTimeout(resolve, 150));
+			const updatedAccess = readStoredValue("crm_access_token");
+			if (updatedAccess && updatedAccess !== failedAccessToken) {
+				return true;
+			}
+			const updatedRefresh = readStoredValue("crm_refresh_token");
+			if (updatedRefresh && updatedRefresh !== refreshToken) {
+				const retryOutcome = await callSingleRefreshEndpoint(updatedRefresh);
+				if (retryOutcome === "ok") {
 					return true;
 				}
 			}
-		} catch {
-			// Network or fetch error, try next candidate
 		}
-	}
 
-	// 2. Fallback to Server Action refreshAuthCookies()
-	try {
-		const success = await refreshAuthCookies();
-		if (success) {
-			return true;
+		if (outcome === "invalid") {
+			clearClientSession();
+			return false;
 		}
-	} catch {
-		// Server action error
-	}
 
-	// 3. Refresh token has also expired or is invalid
-	clearClientSession();
-	return false;
+		// Only fall back to Next.js server action if browser fetch failed due to transport error
+		try {
+			const success = await refreshAuthCookies();
+			if (success) {
+				const cookieAccess = readStoredValue("crm_access_token");
+				const cookieRefresh = readStoredValue("crm_refresh_token");
+				if (cookieAccess) {
+					try {
+						localStorage.setItem("crm_access_token", cookieAccess);
+						if (cookieRefresh) {
+							localStorage.setItem("crm_refresh_token", cookieRefresh);
+						}
+					} catch {}
+				}
+				return true;
+			}
+		} catch {}
+
+		clearClientSession();
+		return false;
+	};
+
+	if (typeof navigator !== "undefined" && navigator.locks?.request) {
+		return navigator.locks.request("crm_token_refresh", runUnderLock);
+	}
+	return runUnderLock();
 }
 
-function getRefreshRequest(): Promise<boolean> {
+function getRefreshRequest(failedAccessToken?: string): Promise<boolean> {
 	if (!refreshPromise) {
-		refreshPromise = performRefreshToken().finally(() => {
+		refreshPromise = performRefreshToken(failedAccessToken).finally(() => {
 			refreshPromise = null;
 		});
 	}
@@ -186,6 +285,22 @@ export const api = axios.create({
 	withCredentials: true,
 	headers: { "Content-Type": "application/json" },
 });
+
+function isPublicAuthEndpoint(url?: string): boolean {
+	if (!url) return false;
+	return (
+		url.includes("/auth/login") ||
+		url.includes("/auth/sign-in") ||
+		url.includes("/auth/refresh-token") ||
+		url.includes("/auth/forgot-password") ||
+		url.includes("/auth/verify-reset-otp") ||
+		url.includes("/auth/reset-password") ||
+		url.includes("/auth/set-new-password") ||
+		url.includes("/auth/register-company") ||
+		url.includes("/auth/send-registration-otp") ||
+		url.includes("/auth/verify-registration-otp")
+	);
+}
 
 // Attach Authorization header if access token cookie is set, X-Company-Id header, and companyId to request params
 api.interceptors.request.use((config) => {
@@ -201,25 +316,17 @@ api.interceptors.request.use((config) => {
 	}
 
 	if (typeof window !== "undefined") {
-		const token =
-			readCookie("crm_access_token") ||
-			localStorage.getItem("crm_access_token");
-		if (token) {
-			config.headers.Authorization = `Bearer ${token}`;
+		if (!isPublicAuthEndpoint(config.url)) {
+			const token = readStoredValue("crm_access_token");
+			if (token) {
+				config.headers.Authorization = `Bearer ${token}`;
+			}
 		}
-		const locale =
-			readCookie("crm_locale") ||
-			localStorage.getItem("crm_locale") ||
-			"en";
+		const locale = readStoredValue("crm_locale") || "en";
 		config.headers["Accept-Language"] = locale === "km" ? "km" : "en";
 		config.headers["X-Language"] = locale === "km" ? "km" : "en";
 
-		const companyId =
-			readCookie("crm_company_id") ||
-			localStorage.getItem("crm_company_id");
-		// const isSystemAdmin =
-		// 	readCookie("crm_is_system_admin") === "true" ||
-		// 	localStorage.getItem("crm_is_system_admin") === "true";
+		const companyId = readStoredValue("crm_company_id");
 
 		if (companyId) {
 			config.headers["X-Company-Id"] = companyId;
@@ -265,29 +372,32 @@ api.interceptors.response.use(
 			currentPath.startsWith("/reset-password") ||
 			currentPath.startsWith("/register-company");
 
-		const isAuthRequest =
+		const isNonRefreshableAuthRequest =
 			requestUrl.includes("/auth/login") ||
 			requestUrl.includes("/auth/sign-in") ||
-			requestUrl.includes("/auth/refresh-token") ||
-			requestUrl.includes("/auth/logout");
+			requestUrl.includes("/auth/refresh-token");
 
 		if (
 			typeof window !== "undefined" &&
 			isUnauthorized &&
 			originalRequest &&
 			!originalRequest._retry &&
-			!isAuthRequest &&
+			!isNonRefreshableAuthRequest &&
 			!isAuthPage
 		) {
 			originalRequest._retry = true;
 
-			// Try refreshing the accessToken using candidate endpoints
-			const refreshed = await getRefreshRequest();
+			const authHeader = originalRequest.headers?.Authorization;
+			const failedAccessToken =
+				typeof authHeader === "string" && authHeader.startsWith("Bearer ")
+					? authHeader.slice("Bearer ".length)
+					: undefined;
+
+			// Try refreshing the accessToken under cross-tab lock
+			const refreshed = await getRefreshRequest(failedAccessToken);
 
 			if (refreshed) {
-				const token =
-					readCookie("crm_access_token") ||
-					localStorage.getItem("crm_access_token");
+				const token = readStoredValue("crm_access_token");
 				if (token) {
 					originalRequest.headers.Authorization = `Bearer ${token}`;
 				}
