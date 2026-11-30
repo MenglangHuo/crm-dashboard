@@ -1,6 +1,14 @@
 import type { DeviceInfoRequest, DeviceType } from "@/lib/types";
 
 const DEVICE_ID_KEY = "crm_device_id";
+let memoryFallbackDeviceId: string | null = null;
+
+function readDeviceCookie(): string | null {
+	const match = document.cookie.match(
+		new RegExp(`(?:^|; )${DEVICE_ID_KEY}=([^;]*)`),
+	);
+	return match ? decodeURIComponent(match[1]) : null;
+}
 
 /**
  * Retrieves the persistent device ID for this client browser / device,
@@ -12,17 +20,30 @@ export function getOrCreateDeviceId(): string {
 	}
 
 	try {
-		let deviceId = localStorage.getItem(DEVICE_ID_KEY);
+		let deviceId = localStorage.getItem(DEVICE_ID_KEY) || readDeviceCookie();
 		if (!deviceId || !deviceId.trim()) {
-			deviceId = crypto.randomUUID();
-			localStorage.setItem(DEVICE_ID_KEY, deviceId);
+			deviceId =
+				typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+					? crypto.randomUUID()
+					: `web-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 		}
+		localStorage.setItem(DEVICE_ID_KEY, deviceId);
 
 		// Sync with cookie so Next.js server actions or proxy can optionally read it
 		document.cookie = `${DEVICE_ID_KEY}=${encodeURIComponent(deviceId)}; path=/; max-age=31536000; SameSite=Lax`;
 		return deviceId;
 	} catch {
-		return "browser-fallback-id";
+		if (!memoryFallbackDeviceId) {
+			memoryFallbackDeviceId =
+				readDeviceCookie() ||
+				(typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+					? crypto.randomUUID()
+					: `web-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+		}
+		try {
+			document.cookie = `${DEVICE_ID_KEY}=${encodeURIComponent(memoryFallbackDeviceId)}; path=/; max-age=31536000; SameSite=Lax`;
+		} catch {}
+		return memoryFallbackDeviceId;
 	}
 }
 

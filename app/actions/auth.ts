@@ -1,6 +1,6 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { decodeToken, encodeToken } from "@/lib/server/api";
 import { resolveProfile } from "@/lib/server/db";
 import { env } from "@/lib/config/env";
@@ -34,6 +34,21 @@ function unwrapRefreshResponse(
 	return body;
 }
 
+async function isHttpsRequest(): Promise<boolean> {
+	try {
+		const h = await headers();
+		const proto = h.get("x-forwarded-proto");
+		if (proto) {
+			return proto.split(",")[0].trim() === "https";
+		}
+		const origin = h.get("origin") || h.get("referer");
+		if (origin) {
+			return origin.startsWith("https://");
+		}
+	} catch {}
+	return process.env.NODE_ENV === "production";
+}
+
 export async function setAuthCookies(
 	accessToken: string,
 	refreshToken?: string,
@@ -41,10 +56,11 @@ export async function setAuthCookies(
 	sessionId?: string,
 ) {
 	const cookieStore = await cookies();
+	const secure = await isHttpsRequest();
 
 	cookieStore.set(ACCESS_COOKIE, accessToken, {
 		httpOnly: false,
-		secure: process.env.NODE_ENV === "production",
+		secure,
 		sameSite: "lax",
 		path: "/",
 		maxAge: 60 * 60 * 24 * 7,
@@ -53,7 +69,7 @@ export async function setAuthCookies(
 	if (refreshToken) {
 		cookieStore.set(REFRESH_COOKIE, refreshToken, {
 			httpOnly: false,
-			secure: process.env.NODE_ENV === "production",
+			secure,
 			sameSite: "lax",
 			path: "/",
 			maxAge: 60 * 60 * 24 * 30, // 30 days
@@ -63,7 +79,7 @@ export async function setAuthCookies(
 	if (sessionId) {
 		cookieStore.set(SESSION_COOKIE, sessionId, {
 			httpOnly: false,
-			secure: process.env.NODE_ENV === "production",
+			secure,
 			sameSite: "lax",
 			path: "/",
 			maxAge: 60 * 60 * 24 * 30, // 30 days
@@ -73,7 +89,7 @@ export async function setAuthCookies(
 	if (companyId != null) {
 		cookieStore.set(COMPANY_COOKIE, String(companyId), {
 			httpOnly: false,
-			secure: process.env.NODE_ENV === "production",
+			secure,
 			sameSite: "lax",
 			path: "/",
 			maxAge: 60 * 60 * 24 * 30,
@@ -108,7 +124,6 @@ export async function refreshAuthCookies() {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
-						Cookie: `${REFRESH_COOKIE}=${encodeURIComponent(refreshToken)}`,
 					},
 					body: JSON.stringify({ refreshToken }),
 					cache: "no-store",
@@ -116,6 +131,9 @@ export async function refreshAuthCookies() {
 			);
 
 			if (!response.ok) {
+				if (response.status === 409) {
+					return false;
+				}
 				await clearAuthCookies();
 				return false;
 			}
@@ -146,26 +164,33 @@ export async function refreshAuthCookies() {
 		}
 	}
 
-	// Fallback to local token check if running in mock/offline mode
-	const payload = decodeToken(refreshToken);
-	if (!payload || payload.type !== "refresh") {
-		await clearAuthCookies();
-		return false;
+	if (
+		process.env.NODE_ENV === "development" &&
+		process.env.ENABLE_MOCK_AUTH === "true"
+	) {
+		const payload = decodeToken(refreshToken);
+		if (!payload || payload.type !== "refresh") {
+			await clearAuthCookies();
+			return false;
+		}
+
+		const profile = resolveProfile(payload.sub);
+		if (!profile || !profile.active) {
+			await clearAuthCookies();
+			return false;
+		}
+
+		const accessToken = encodeToken({
+			sub: payload.sub,
+			username: payload.username,
+			type: "access",
+			exp: Date.now() + ACCESS_TTL,
+		});
+
+		await setAuthCookies(accessToken, refreshToken);
+		return true;
 	}
 
-	const profile = resolveProfile(payload.sub);
-	if (!profile || !profile.active) {
-		await clearAuthCookies();
-		return false;
-	}
-
-	const accessToken = encodeToken({
-		sub: payload.sub,
-		username: payload.username,
-		type: "access",
-		exp: Date.now() + ACCESS_TTL,
-	});
-
-	await setAuthCookies(accessToken, refreshToken);
-	return true;
+	await clearAuthCookies();
+	return false;
 }

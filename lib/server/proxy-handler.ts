@@ -65,6 +65,21 @@ export async function proxyToBackend(req: NextRequest) {
 	headers.delete("connection");
 	headers.delete("content-length");
 
+	// Forward true client IP to backend services
+	const forwardedFor = req.headers.get("x-forwarded-for");
+	const clientIp =
+		req.headers.get("cf-connecting-ip") ||
+		req.headers.get("x-real-ip") ||
+		(forwardedFor ? forwardedFor.split(",")[0].trim() : null) ||
+		(req as any).ip;
+
+	if (clientIp) {
+		headers.set("X-Real-IP", clientIp);
+		if (!forwardedFor) {
+			headers.set("X-Forwarded-For", clientIp);
+		}
+	}
+
 	const method = req.method;
 	let body: BodyInit | undefined = undefined;
 

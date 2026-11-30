@@ -315,11 +315,7 @@ export const authApi = {
 		api
 			.post<SignInResponse>("/auth/refresh-token", { refreshToken })
 			.then((r) => r.data),
-	signOut: () =>
-		api
-			.post("/auth/logout")
-			.catch(() => api.post("/auth/logout"))
-			.then((r) => r.data),
+	signOut: () => api.post("/auth/logout").then((r) => r.data),
 	forgotPassword: (body: { identifier: string }) =>
 		api.post<string>("/auth/forgot-password", body).then((r) => r.data),
 	verifyResetOtp: (body: { identifier: string; otpCode: string }) =>
