@@ -88,8 +88,10 @@ import { useTranslation } from "@/lib/i18n/context";
 
 // ---- Validation Schemas --------------------------------------
 const profileFormSchema = z.object({
-	firstname: z.string().min(1, "First name is required"),
-	lastname: z.string().min(1, "Last name is required"),
+	firstname: z.string().optional(),
+	lastname: z.string().optional(),
+	displayName: z.string().optional(),
+	email: z.string().email("Invalid email address").optional().or(z.literal("")),
 	nickName: z.string().optional(),
 	gender: z.enum(["MALE", "FEMALE", "OTHER"]),
 	primaryPhone: z.string().optional(),
@@ -841,6 +843,8 @@ export default function ProfilePage() {
 		values: {
 			firstname: userProfile?.firstname || userProfile?.firstName || "",
 			lastname: userProfile?.lastname || userProfile?.lastName || "",
+			displayName: userProfile?.displayName || "",
+			email: userProfile?.email || "",
 			nickName: userProfile?.nickName || userProfile?.nickname || "",
 			gender: (userProfile?.gender === "FEMALE"
 				? "FEMALE"
@@ -858,7 +862,7 @@ export default function ProfilePage() {
 			address: userProfile?.address || "",
 			position: userProfile?.position || "",
 			bio: userProfile?.bio || "",
-			remark: userProfile?.remark || userProfile?.remarks || "",
+			remark: userProfile?.remark || userProfile?.remarks || userProfile?.notes || "",
 			imageUrl:
 				userProfile?.imageUrl ||
 				userProfile?.avatarUrl ||
@@ -881,6 +885,9 @@ export default function ProfilePage() {
 		mutationFn: (values: z.infer<typeof profileFormSchema>) =>
 			profileApi.update({
 				id: userProfile?.id,
+				isSystemAdmin: Boolean(userProfile?.isSystemAdmin),
+				displayName: values.displayName,
+				email: values.email,
 				firstname: values.firstname,
 				lastname: values.lastname,
 				nickName: values.nickName,
@@ -893,6 +900,7 @@ export default function ProfilePage() {
 				position: values.position,
 				bio: values.bio,
 				remark: values.remark,
+				notes: values.remark,
 				imageUrl: values.imageUrl,
 			}),
 		onSuccess: () => {
@@ -908,6 +916,9 @@ export default function ProfilePage() {
 	const updateAvatarImageMutation = useMutation({
 		mutationFn: async (imageUrl: string) => {
 			if (!userProfile?.id) throw new Error("User profile not loaded");
+			if (userProfile?.isSystemAdmin) {
+				return profileApi.updateAvatarUrl(userProfile.id, imageUrl, true);
+			}
 			return profileApi.update({
 				id: userProfile.id,
 				...profileForm.getValues(),
@@ -936,6 +947,19 @@ export default function ProfilePage() {
 
 	// ---- Handlers ----------------------------------------------
 	const onProfileSubmit = (values: z.infer<typeof profileFormSchema>) => {
+		if (!userProfile?.isSystemAdmin) {
+			if (!values.firstname?.trim()) {
+				profileForm.setError("firstname", { message: "First name is required" });
+				return;
+			}
+			if (!values.lastname?.trim()) {
+				profileForm.setError("lastname", { message: "Last name is required" });
+				return;
+			}
+		} else if (!values.displayName?.trim()) {
+			profileForm.setError("displayName", { message: "Display name is required" });
+			return;
+		}
 		updateProfileMutation.mutate(values);
 	};
 
@@ -1062,6 +1086,7 @@ export default function ProfilePage() {
 
 	// ---- Setup Completion Check (Value after login or profile data) ----
 	const isCompleteSetup = useMemo(() => {
+		if (userProfile?.isSystemAdmin) return true;
 		if (userProfile?.isCompleteSetup !== undefined)
 			return Boolean(userProfile.isCompleteSetup);
 		if (userProfile?.isCompletedSetup !== undefined)
@@ -1552,6 +1577,314 @@ export default function ProfilePage() {
 			{/* ============================================================ */}
 			{/* SECTION 1: Profile Information Dossier (Executive Clean Grid) */}
 			{/* ============================================================ */}
+			{userProfile?.isSystemAdmin ? (
+				<div className="space-y-6">
+					<div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+						{/* Block 1: System Admin Identity & Privilege */}
+						<div className="rounded-2xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900/60 p-6 shadow-xs flex flex-col justify-between">
+							<div>
+								<div className="flex items-center justify-between gap-2.5 pb-4 mb-4 border-b border-slate-100 dark:border-slate-800/80">
+									<div className="flex items-center gap-2.5">
+										<div className="p-2 rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
+											<ShieldCheck className="size-4" />
+										</div>
+										<div>
+											<h3 className="text-sm font-bold text-slate-900 dark:text-white">System Administrator Identity</h3>
+											<p className="text-xs text-slate-500 dark:text-slate-400">Account classification, privilege level, and status</p>
+										</div>
+									</div>
+									<Badge className="bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border-amber-200 dark:border-amber-800/60">
+										{userProfile.accountType || "SYSTEM_ADMIN"}
+									</Badge>
+								</div>
+
+								<div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+									<div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60">
+										<span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+											Display Name
+										</span>
+										<span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+											{profileForm.watch("displayName") || userProfile.displayName || "—"}
+										</span>
+									</div>
+
+									<div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60">
+										<span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+											Username
+										</span>
+										<div className="flex items-center justify-between gap-2">
+											<span className="text-sm font-mono font-semibold text-slate-900 dark:text-slate-100 truncate">
+												{userProfile.username || "—"}
+											</span>
+											{userProfile.username && (
+												<button
+													type="button"
+													onClick={() => copyToClipboard(userProfile.username, "sysUsername")}
+													className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer"
+													title="Copy username"
+												>
+													{copiedField === "sysUsername" ? (
+														<Check className="size-3.5 text-emerald-500" />
+													) : (
+														<Copy className="size-3.5" />
+													)}
+												</button>
+											)}
+										</div>
+									</div>
+
+									<div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60">
+										<span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+											Admin Level
+										</span>
+										<div className="flex items-center gap-1.5">
+											<KeyRound className="size-3.5 text-amber-500" />
+											<span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+												{userProfile.adminLevel || "—"}
+											</span>
+										</div>
+									</div>
+
+									<div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60">
+										<span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+											Account Status
+										</span>
+										<div className="flex items-center gap-2">
+											<Badge
+												variant="outline"
+												className={
+													userProfile.isActive !== false
+														? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60"
+														: "bg-red-50 text-red-700 border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-800/60"
+												}
+											>
+												{userProfile.status || (userProfile.isActive !== false ? "ACTIVE" : "INACTIVE")}
+											</Badge>
+											<span className="text-[11px] text-slate-500 dark:text-slate-400">
+												ID #{userProfile.id}
+											</span>
+										</div>
+									</div>
+								</div>
+							</div>
+						</div>
+
+						{/* Block 2: Contact Channels & Admin Notes */}
+						<div className="rounded-2xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900/60 p-6 shadow-xs flex flex-col justify-between">
+							<div>
+								<div className="flex items-center gap-2.5 pb-4 mb-4 border-b border-slate-100 dark:border-slate-800/80">
+									<div className="p-2 rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
+										<Mail className="size-4" />
+									</div>
+									<div>
+										<h3 className="text-sm font-bold text-slate-900 dark:text-white">Contact & Administrative Notes</h3>
+										<p className="text-xs text-slate-500 dark:text-slate-400">Primary email, phone number, and operator notes</p>
+									</div>
+								</div>
+
+								<div className="space-y-3.5">
+									<div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+										<div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60">
+											<span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+												Email Address
+											</span>
+											<div className="flex items-center justify-between gap-2">
+												<span className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+													{profileForm.watch("email") || userProfile.email || "—"}
+												</span>
+												{(profileForm.watch("email") || userProfile.email) && (
+													<button
+														type="button"
+														onClick={() =>
+															copyToClipboard(
+																profileForm.watch("email") || userProfile.email,
+																"sysEmail"
+															)
+														}
+														className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer shrink-0"
+														title="Copy email"
+													>
+														{copiedField === "sysEmail" ? (
+															<Check className="size-3.5 text-emerald-500" />
+														) : (
+															<Copy className="size-3.5" />
+														)}
+													</button>
+												)}
+											</div>
+										</div>
+
+										<div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60">
+											<span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+												Phone Number
+											</span>
+											<div className="flex items-center justify-between gap-2">
+												<span className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+													{profileForm.watch("primaryPhone") || userProfile.phoneNumber || userProfile.primaryPhone || "—"}
+												</span>
+												{(profileForm.watch("primaryPhone") || userProfile.phoneNumber || userProfile.primaryPhone) && (
+													<button
+														type="button"
+														onClick={() =>
+															copyToClipboard(
+																profileForm.watch("primaryPhone") ||
+																	userProfile.phoneNumber ||
+																	userProfile.primaryPhone,
+																"sysPhone"
+															)
+														}
+														className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors cursor-pointer shrink-0"
+														title="Copy phone number"
+													>
+														{copiedField === "sysPhone" ? (
+															<Check className="size-3.5 text-emerald-500" />
+														) : (
+															<Copy className="size-3.5" />
+														)}
+													</button>
+												)}
+											</div>
+										</div>
+									</div>
+
+									<div className="space-y-1.5">
+										<span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+											Notes
+										</span>
+										<div className="p-3.5 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+											{profileForm.watch("remark") || userProfile.notes || userProfile.remark || "No administrative notes recorded."}
+										</div>
+									</div>
+								</div>
+							</div>
+						</div>
+
+						{/* Block 3: Security & Lock State */}
+						<div className="rounded-2xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900/60 p-6 shadow-xs flex flex-col justify-between">
+							<div>
+								<div className="flex items-center gap-2.5 pb-4 mb-4 border-b border-slate-100 dark:border-slate-800/80">
+									<div className="p-2 rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400">
+										<Lock className="size-4" />
+									</div>
+									<div>
+										<h3 className="text-sm font-bold text-slate-900 dark:text-white">Security & Access Telemetry</h3>
+										<p className="text-xs text-slate-500 dark:text-slate-400">Lock status, failed attempts, and last login origin</p>
+									</div>
+								</div>
+
+								<div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+									<div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60">
+										<span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+											Lock Status
+										</span>
+										<div className="flex items-center gap-2">
+											{userProfile.isLocked ? (
+												<Badge variant="destructive">Locked</Badge>
+											) : (
+												<Badge
+													variant="outline"
+													className="bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60"
+												>
+													Unlocked
+												</Badge>
+											)}
+											{userProfile.lockedUntil && (
+												<span className="text-[11px] text-slate-500 dark:text-slate-400">
+													Until {new Date(userProfile.lockedUntil).toLocaleString()}
+												</span>
+											)}
+										</div>
+									</div>
+
+									<div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60">
+										<span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+											Login Attempts
+										</span>
+										<span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+											{userProfile.loginAttempts ?? 0}
+										</span>
+									</div>
+
+									<div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60">
+										<span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+											Last Login IP
+										</span>
+										<div className="flex items-center gap-1.5">
+											<Globe className="size-3.5 text-slate-400" />
+											<span className="text-sm font-mono font-medium text-slate-900 dark:text-slate-100">
+												{userProfile.lastLoginIp || "—"}
+											</span>
+										</div>
+									</div>
+
+									<div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60">
+										<span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+											Last Login At
+										</span>
+										<span className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
+											{userProfile.lastLoginAt
+												? new Date(userProfile.lastLoginAt).toLocaleString()
+												: "—"}
+										</span>
+									</div>
+								</div>
+							</div>
+						</div>
+
+						{/* Block 4: Audit Timestamps & Setup Metadata */}
+						<div className="rounded-2xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900/60 p-6 shadow-xs flex flex-col justify-between">
+							<div>
+								<div className="flex items-center gap-2.5 pb-4 mb-4 border-b border-slate-100 dark:border-slate-800/80">
+									<div className="p-2 rounded-xl bg-purple-50 text-purple-600 dark:bg-purple-950/60 dark:text-purple-400">
+										<Calendar className="size-4" />
+									</div>
+									<div>
+										<h3 className="text-sm font-bold text-slate-900 dark:text-white">Record Timestamps & Attributes</h3>
+										<p className="text-xs text-slate-500 dark:text-slate-400">Account lifecycle dates and custom attributes</p>
+									</div>
+								</div>
+
+								<div className="space-y-3.5">
+									<div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+										<div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60">
+											<span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+												Created At
+											</span>
+											<span className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
+												{userProfile.createdAt
+													? new Date(userProfile.createdAt).toLocaleString()
+													: "—"}
+											</span>
+										</div>
+
+										<div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60">
+											<span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+												Updated At
+											</span>
+											<span className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100">
+												{userProfile.updatedAt
+													? new Date(userProfile.updatedAt).toLocaleString()
+													: "—"}
+											</span>
+										</div>
+									</div>
+
+									<div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60">
+										<span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block mb-1">
+											Custom Attributes
+										</span>
+										<span className="text-xs font-mono text-slate-700 dark:text-slate-300 break-all">
+											{userProfile.attributes && Object.keys(userProfile.attributes).length > 0
+												? JSON.stringify(userProfile.attributes)
+												: "No custom attributes configured"}
+										</span>
+									</div>
+								</div>
+							</div>
+						</div>
+					</div>
+				</div>
+			) : (
 			<div className="space-y-6">
 				<div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 					{/* Block 1: Personal & Demographic Identity */}
@@ -1878,6 +2211,7 @@ export default function ProfilePage() {
 					</div>
 				</div>
 			</div>
+			)}
 
 			{/* ============================================================ */}
 			{/* SECTION 3: Authorized Devices & Sessions (Below Profile Info) */}
@@ -2020,216 +2354,286 @@ export default function ProfilePage() {
 						</div>
 					</div>
 
-					{/* Names & Demographics */}
-					<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-						<ModernInput
-							id="modal-firstname"
-							label={
-								<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
-									<UserIcon className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-									First Name <span className="text-rose-500">*</span>
-								</span>
-							}
-							placeholder="Enter first name"
-							autoComplete="given-name"
-							leftIcon={<UserIcon className="h-4 w-4 text-slate-400" />}
-							error={profileForm.formState.errors.firstname?.message}
-							{...profileForm.register("firstname")}
-						/>
+					{userProfile?.isSystemAdmin ? (
+						<div className="space-y-4">
+							<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+								<ModernInput
+									id="modal-displayName"
+									label={
+										<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
+											<UserIcon className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+											Display Name <span className="text-rose-500">*</span>
+										</span>
+									}
+									placeholder="Enter display name"
+									leftIcon={<UserIcon className="h-4 w-4 text-slate-400" />}
+									error={profileForm.formState.errors.displayName?.message}
+									{...profileForm.register("displayName")}
+								/>
 
-						<ModernInput
-							id="modal-lastname"
-							label={
-								<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
-									<UserIcon className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-									Last Name <span className="text-rose-500">*</span>
-								</span>
-							}
-							placeholder="Enter last name"
-							autoComplete="family-name"
-							leftIcon={<UserIcon className="h-4 w-4 text-slate-400" />}
-							error={profileForm.formState.errors.lastname?.message}
-							{...profileForm.register("lastname")}
-						/>
+								<ModernInput
+									id="modal-email"
+									label={
+										<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
+											<Mail className="h-3.5 w-3.5 text-indigo-500" />
+											Email Address
+										</span>
+									}
+									placeholder="admin@bronxtechnology.com"
+									autoComplete="email"
+									leftIcon={<Mail className="h-4 w-4 text-slate-400" />}
+									error={profileForm.formState.errors.email?.message}
+									{...profileForm.register("email")}
+								/>
+							</div>
 
-						<ModernInput
-							id="modal-nickName"
-							label={
-								<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
-									<Smile className="h-3.5 w-3.5 text-indigo-500" />
-									Nickname
-								</span>
-							}
-							placeholder="e.g. Dego Rosta"
-							leftIcon={<Smile className="h-4 w-4 text-slate-400" />}
-							error={profileForm.formState.errors.nickName?.message}
-							{...profileForm.register("nickName")}
-						/>
-					</div>
-
-					{/* Gender & DOB */}
-					<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-						<ModernSelect
-							label={
-								<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
-									<Users className="h-3.5 w-3.5 text-indigo-500" />
-									Gender
-								</span>
-							}
-							value={profileForm.watch("gender")}
-							onChange={(val) =>
-								profileForm.setValue(
-									"gender",
-									val as "MALE" | "FEMALE" | "OTHER",
-									{ shouldValidate: true, shouldDirty: true },
-								)
-							}
-							options={genderOptions}
-							leftIcon={<Users className="h-4 w-4 text-slate-400" />}
-							placeholder="Select gender"
-							error={profileForm.formState.errors.gender?.message}
-						/>
-
-						<ModernDatePicker
-							id="modal-dob"
-							label={
-								<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
-									<Calendar className="h-3.5 w-3.5 text-indigo-500" />
-									Date of Birth
-								</span>
-							}
-							value={profileForm.watch("dob")}
-							onChange={(date) =>
-								profileForm.setValue("dob", date, {
-									shouldValidate: true,
-									shouldDirty: true,
-								})
-							}
-							placeholder="DD-MM-YYYY (e.g. 01-03-2001)"
-							clearable
-							error={profileForm.formState.errors.dob?.message}
-						/>
-					</div>
-
-					{/* Position */}
-					<ModernInput
-						id="modal-position"
-						label={
-							<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
-								<Briefcase className="h-3.5 w-3.5 text-sky-500" />
-								Job Title / Position
-							</span>
-						}
-						placeholder="e.g. Sales Director, Senior Consultant"
-						autoComplete="organization-title"
-						leftIcon={<Briefcase className="h-4 w-4 text-slate-400" />}
-						{...profileForm.register("position")}
-					/>
-
-					{/* Phone Numbers */}
-					<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-						<ModernInput
-							id="modal-primaryPhone"
-							label={
-								<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
-									<Phone className="h-3.5 w-3.5 text-emerald-500" />
-									Primary Phone
-								</span>
-							}
-							placeholder="e.g. 098739376"
-							autoComplete="tel"
-							leftIcon={<Phone className="h-4 w-4 text-slate-400" />}
-							error={profileForm.formState.errors.primaryPhone?.message}
-							{...profileForm.register("primaryPhone")}
-						/>
-
-						<ModernInput
-							id="modal-secondaryPhone"
-							label={
-								<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
-									<Phone className="h-3.5 w-3.5 text-sky-500" />
-									Secondary Phone
-								</span>
-							}
-							placeholder="e.g. 098739374"
-							autoComplete="tel"
-							leftIcon={<Phone className="h-4 w-4 text-slate-400" />}
-							error={profileForm.formState.errors.secondaryPhone?.message}
-							{...profileForm.register("secondaryPhone")}
-						/>
-
-						<ModernInput
-							id="modal-emergencyPhone"
-							label={
-								<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
-									<PhoneCall className="h-3.5 w-3.5 text-amber-500" />
-									Emergency Phone
-								</span>
-							}
-							placeholder="e.g. 098739374"
-							autoComplete="tel"
-							leftIcon={<PhoneCall className="h-4 w-4 text-amber-500" />}
-							helperText="Urgent safety contact"
-							error={profileForm.formState.errors.emergencyPhone?.message}
-							{...profileForm.register("emergencyPhone")}
-						/>
-					</div>
-
-					{/* Address */}
-					<ModernInput
-						id="modal-address"
-						label={
-							<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
-								<MapPin className="h-3.5 w-3.5 text-rose-500" />
-								Residential / Office Address
-							</span>
-						}
-						placeholder="e.g. Phnom Penh City"
-						autoComplete="street-address"
-						leftIcon={<MapPin className="h-4 w-4 text-slate-400" />}
-						error={profileForm.formState.errors.address?.message}
-						{...profileForm.register("address")}
-					/>
-
-					{/* Bio & Remarks */}
-					<div className="space-y-4">
-						<ModernTextarea
-							id="modal-bio"
-							label={
-								<span className="flex items-center justify-between w-full font-bold text-xs text-slate-800 dark:text-slate-200">
-									<span className="flex items-center gap-1.5">
-										<FileText className="h-3.5 w-3.5 text-purple-500" />
-										Bio Summary
+							<ModernInput
+								id="modal-primaryPhone"
+								label={
+									<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
+										<Phone className="h-3.5 w-3.5 text-emerald-500" />
+										Phone Number
 									</span>
-									<span className="text-[11px] font-normal text-slate-400 font-mono">
-										{(profileForm.watch("bio") || "").length} / 500
-									</span>
-								</span>
-							}
-							placeholder="e.g. Solutions will appear Tomorrow "
-							maxLength={500}
-							rows={3}
-							{...profileForm.register("bio")}
-						/>
+								}
+								placeholder="e.g. 098739376"
+								autoComplete="tel"
+								leftIcon={<Phone className="h-4 w-4 text-slate-400" />}
+								error={profileForm.formState.errors.primaryPhone?.message}
+								{...profileForm.register("primaryPhone")}
+							/>
 
-						<ModernTextarea
-							id="modal-remark"
-							label={
-								<span className="flex items-center justify-between w-full font-bold text-xs text-slate-800 dark:text-slate-200">
-									<span className="flex items-center gap-1.5">
-										<Edit3 className="h-3.5 w-3.5 text-blue-500" />
-										Executive Remarks & Notes
+							<ModernTextarea
+								id="modal-remark"
+								label={
+									<span className="flex items-center justify-between w-full font-bold text-xs text-slate-800 dark:text-slate-200">
+										<span className="flex items-center gap-1.5">
+											<Edit3 className="h-3.5 w-3.5 text-blue-500" />
+											Executive Remarks & Notes
+										</span>
+										<span className="text-[11px] font-normal text-slate-400 font-mono">
+											{(profileForm.watch("remark") || "").length} chars
+										</span>
 									</span>
-									<span className="text-[11px] font-normal text-slate-400 font-mono">
-										{(profileForm.watch("remark") || "").length} chars
+								}
+								placeholder="Enter any additional remarks or administrative notes..."
+								rows={3}
+								{...profileForm.register("remark")}
+							/>
+						</div>
+					) : (
+						<>
+							{/* Names & Demographics */}
+							<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+								<ModernInput
+									id="modal-firstname"
+									label={
+										<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
+											<UserIcon className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+											First Name <span className="text-rose-500">*</span>
+										</span>
+									}
+									placeholder="Enter first name"
+									autoComplete="given-name"
+									leftIcon={<UserIcon className="h-4 w-4 text-slate-400" />}
+									error={profileForm.formState.errors.firstname?.message}
+									{...profileForm.register("firstname")}
+								/>
+
+								<ModernInput
+									id="modal-lastname"
+									label={
+										<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
+											<UserIcon className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+											Last Name <span className="text-rose-500">*</span>
+										</span>
+									}
+									placeholder="Enter last name"
+									autoComplete="family-name"
+									leftIcon={<UserIcon className="h-4 w-4 text-slate-400" />}
+									error={profileForm.formState.errors.lastname?.message}
+									{...profileForm.register("lastname")}
+								/>
+
+								<ModernInput
+									id="modal-nickName"
+									label={
+										<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
+											<Smile className="h-3.5 w-3.5 text-indigo-500" />
+											Nickname
+										</span>
+									}
+									placeholder="e.g. Dego Rosta"
+									leftIcon={<Smile className="h-4 w-4 text-slate-400" />}
+									error={profileForm.formState.errors.nickName?.message}
+									{...profileForm.register("nickName")}
+								/>
+							</div>
+
+							{/* Gender & DOB */}
+							<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+								<ModernSelect
+									label={
+										<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
+											<Users className="h-3.5 w-3.5 text-indigo-500" />
+											Gender
+										</span>
+									}
+									value={profileForm.watch("gender")}
+									onChange={(val) =>
+										profileForm.setValue(
+											"gender",
+											val as "MALE" | "FEMALE" | "OTHER",
+											{ shouldValidate: true, shouldDirty: true },
+										)
+									}
+									options={genderOptions}
+									leftIcon={<Users className="h-4 w-4 text-slate-400" />}
+									placeholder="Select gender"
+									error={profileForm.formState.errors.gender?.message}
+								/>
+
+								<ModernDatePicker
+									id="modal-dob"
+									label={
+										<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
+											<Calendar className="h-3.5 w-3.5 text-indigo-500" />
+											Date of Birth
+										</span>
+									}
+									value={profileForm.watch("dob")}
+									onChange={(date) =>
+										profileForm.setValue("dob", date, {
+											shouldValidate: true,
+											shouldDirty: true,
+										})
+									}
+									placeholder="DD-MM-YYYY (e.g. 01-03-2001)"
+									clearable
+									error={profileForm.formState.errors.dob?.message}
+								/>
+							</div>
+
+							{/* Position */}
+							<ModernInput
+								id="modal-position"
+								label={
+									<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
+										<Briefcase className="h-3.5 w-3.5 text-sky-500" />
+										Job Title / Position
 									</span>
-								</span>
-							}
-							placeholder="Enter any additional remarks, administrative notes, or enterprise background information..."
-							rows={3}
-							{...profileForm.register("remark")}
-						/>
-					</div>
+								}
+								placeholder="e.g. Sales Director, Senior Consultant"
+								autoComplete="organization-title"
+								leftIcon={<Briefcase className="h-4 w-4 text-slate-400" />}
+								{...profileForm.register("position")}
+							/>
+
+							{/* Phone Numbers */}
+							<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+								<ModernInput
+									id="modal-primaryPhone"
+									label={
+										<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
+											<Phone className="h-3.5 w-3.5 text-emerald-500" />
+											Primary Phone
+										</span>
+									}
+									placeholder="e.g. 098739376"
+									autoComplete="tel"
+									leftIcon={<Phone className="h-4 w-4 text-slate-400" />}
+									error={profileForm.formState.errors.primaryPhone?.message}
+									{...profileForm.register("primaryPhone")}
+								/>
+
+								<ModernInput
+									id="modal-secondaryPhone"
+									label={
+										<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
+											<Phone className="h-3.5 w-3.5 text-sky-500" />
+											Secondary Phone
+										</span>
+									}
+									placeholder="e.g. 098739374"
+									autoComplete="tel"
+									leftIcon={<Phone className="h-4 w-4 text-slate-400" />}
+									error={profileForm.formState.errors.secondaryPhone?.message}
+									{...profileForm.register("secondaryPhone")}
+								/>
+
+								<ModernInput
+									id="modal-emergencyPhone"
+									label={
+										<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
+											<PhoneCall className="h-3.5 w-3.5 text-amber-500" />
+											Emergency Phone
+										</span>
+									}
+									placeholder="e.g. 098739374"
+									autoComplete="tel"
+									leftIcon={<PhoneCall className="h-4 w-4 text-amber-500" />}
+									helperText="Urgent safety contact"
+									error={profileForm.formState.errors.emergencyPhone?.message}
+									{...profileForm.register("emergencyPhone")}
+								/>
+							</div>
+
+							{/* Address */}
+							<ModernInput
+								id="modal-address"
+								label={
+									<span className="flex items-center gap-1.5 font-bold text-xs text-slate-800 dark:text-slate-200">
+										<MapPin className="h-3.5 w-3.5 text-rose-500" />
+										Residential / Office Address
+									</span>
+								}
+								placeholder="e.g. Phnom Penh City"
+								autoComplete="street-address"
+								leftIcon={<MapPin className="h-4 w-4 text-slate-400" />}
+								error={profileForm.formState.errors.address?.message}
+								{...profileForm.register("address")}
+							/>
+
+							{/* Bio & Remarks */}
+							<div className="space-y-4">
+								<ModernTextarea
+									id="modal-bio"
+									label={
+										<span className="flex items-center justify-between w-full font-bold text-xs text-slate-800 dark:text-slate-200">
+											<span className="flex items-center gap-1.5">
+												<FileText className="h-3.5 w-3.5 text-purple-500" />
+												Bio Summary
+											</span>
+											<span className="text-[11px] font-normal text-slate-400 font-mono">
+												{(profileForm.watch("bio") || "").length} / 500
+											</span>
+										</span>
+									}
+									placeholder="e.g. Solutions will appear Tomorrow "
+									maxLength={500}
+									rows={3}
+									{...profileForm.register("bio")}
+								/>
+
+								<ModernTextarea
+									id="modal-remark"
+									label={
+										<span className="flex items-center justify-between w-full font-bold text-xs text-slate-800 dark:text-slate-200">
+											<span className="flex items-center gap-1.5">
+												<Edit3 className="h-3.5 w-3.5 text-blue-500" />
+												Executive Remarks & Notes
+											</span>
+											<span className="text-[11px] font-normal text-slate-400 font-mono">
+												{(profileForm.watch("remark") || "").length} chars
+											</span>
+										</span>
+									}
+									placeholder="Enter any additional remarks, administrative notes, or enterprise background information..."
+									rows={3}
+									{...profileForm.register("remark")}
+								/>
+							</div>
+						</>
+					)}
 
 					<ModernModalFooter className="pt-4 border-t border-slate-100 dark:border-slate-800">
 						<ModernModalCancelButton
