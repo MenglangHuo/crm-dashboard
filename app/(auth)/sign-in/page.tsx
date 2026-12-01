@@ -241,18 +241,22 @@ function SignInForm() {
 						document.cookie = `crm_company_id=${encodeURIComponent(companyId)}; path=/; max-age=2592000; SameSite=Lax`;
 						localStorage.setItem("crm_company_id", String(companyId));
 					}
-					const isCompleteVal =
-						response?.isCompleteSetup ??
-						response?.data?.isCompleteSetup ??
-						response?.user?.isCompleteSetup ??
-						response?.data?.user?.isCompleteSetup ??
-						response?.isCompletedSetup ??
-						response?.data?.isCompletedSetup ??
-						response?.user?.isCompletedSetup ??
-						response?.data?.user?.isCompletedSetup ??
-						response?.completedSetup ??
-						response?.data?.completedSetup ??
-						response?.user?.completedSetup;
+					const isSystemAdminLogin = Boolean(
+						response?.isSystemAdmin ?? response?.data?.isSystemAdmin,
+					);
+					const isCompleteVal = isSystemAdminLogin
+						? true
+						: (response?.isCompleteSetup ??
+							response?.data?.isCompleteSetup ??
+							response?.user?.isCompleteSetup ??
+							response?.data?.user?.isCompleteSetup ??
+							response?.isCompletedSetup ??
+							response?.data?.isCompletedSetup ??
+							response?.user?.isCompletedSetup ??
+							response?.data?.user?.isCompletedSetup ??
+							response?.completedSetup ??
+							response?.data?.completedSetup ??
+							response?.user?.completedSetup);
 					if (isCompleteVal !== undefined) {
 						document.cookie = `crm_is_complete_setup=${encodeURIComponent(String(isCompleteVal))}; path=/; max-age=604800; SameSite=Lax`;
 						localStorage.setItem("crm_is_complete_setup", String(isCompleteVal));

@@ -418,10 +418,32 @@ export const profileApi = {
 
 		const firstName = up?.firstname || up?.firstName || "";
 		const lastName = up?.lastname || up?.lastName || "";
-		const phone = up?.phone || up?.primaryPhone || up?.contact || "";
+		const phone = up?.phone || up?.primaryPhone || up?.phoneNumber || up?.contact || "";
 		const status = up?.status || d?.status || "ACTIVE";
 		const isActive =
 			status === "ACTIVE" || Boolean(up?.active) || Boolean(d?.isActive);
+		const isSystemAdmin = Boolean(
+			d?.systemAdmin ||
+				d?.accountType === "SYSTEM_ADMIN" ||
+				up?.isSystemAdmin ||
+				up?.accountType === "SYSTEM_ADMIN",
+		);
+		const resolvedCompletedSetup = (() => {
+			if (isSystemAdmin) return true;
+			const explicitFlag =
+				up?.isCompleteSetup ??
+				d?.isCompleteSetup ??
+				up?.isCompletedSetup ??
+				d?.isCompletedSetup ??
+				up?.completedSetup ??
+				d?.completedSetup;
+			if (explicitFlag !== undefined) return Boolean(explicitFlag);
+			if (typeof window !== "undefined") {
+				const stored = localStorage.getItem("crm_is_complete_setup");
+				if (stored !== null) return stored === "true" || stored === "1";
+			}
+			return Boolean(firstName && phone);
+		})();
 
 		const profileResult = {
 			...up,
@@ -445,9 +467,10 @@ export const profileApi = {
 			avatarKey: up?.imageUrl || d?.imageUrl || "",
 			bio: up?.bio || "",
 			nickName: up?.nickName || up?.nickname || d?.nickName || d?.nickname || "",
-			primaryPhone: up?.primaryPhone || up?.phone || up?.contact || phone,
+			primaryPhone: up?.primaryPhone || up?.phone || up?.phoneNumber || up?.contact || phone,
 			secondaryPhone: up?.secondaryPhone || d?.secondaryPhone || "",
-			remark: up?.remark || up?.remarks || d?.remark || d?.remarks || "",
+			remark: up?.remark || up?.remarks || up?.notes || d?.remark || d?.remarks || "",
+			notes: up?.notes || "",
 			position: up?.position || "",
 			address: up?.address || "",
 			emergencyPhone: up?.emergencyPhone || "",
@@ -457,12 +480,7 @@ export const profileApi = {
 			status,
 			active: isActive,
 			isActive,
-			isSystemAdmin: Boolean(
-				d?.systemAdmin ||
-					d?.accountType === "SYSTEM_ADMIN" ||
-					up?.isSystemAdmin ||
-					up?.accountType === "SYSTEM_ADMIN",
-			),
+			isSystemAdmin,
 			isSuperAdmin: Boolean(
 				up?.isSuperAdmin ||
 					(Array.isArray(up?.roles) &&
@@ -485,45 +503,9 @@ export const profileApi = {
 					? d.permissions
 					: [],
 			groups: Array.isArray(up?.groups) ? up.groups : [],
-			isCompleteSetup: (() => {
-				if (up?.isCompleteSetup !== undefined) return Boolean(up.isCompleteSetup);
-				if (d?.isCompleteSetup !== undefined) return Boolean(d.isCompleteSetup);
-				if (up?.isCompletedSetup !== undefined) return Boolean(up.isCompletedSetup);
-				if (d?.isCompletedSetup !== undefined) return Boolean(d.isCompletedSetup);
-				if (up?.completedSetup !== undefined) return Boolean(up.completedSetup);
-				if (d?.completedSetup !== undefined) return Boolean(d.completedSetup);
-				if (typeof window !== "undefined") {
-					const stored = localStorage.getItem("crm_is_complete_setup");
-					if (stored !== null) return stored === "true" || stored === "1";
-				}
-				return Boolean(firstName && phone);
-			})(),
-			isCompletedSetup: (() => {
-				if (up?.isCompleteSetup !== undefined) return Boolean(up.isCompleteSetup);
-				if (d?.isCompleteSetup !== undefined) return Boolean(d.isCompleteSetup);
-				if (up?.isCompletedSetup !== undefined) return Boolean(up.isCompletedSetup);
-				if (d?.isCompletedSetup !== undefined) return Boolean(d.isCompletedSetup);
-				if (up?.completedSetup !== undefined) return Boolean(up.completedSetup);
-				if (d?.completedSetup !== undefined) return Boolean(d.completedSetup);
-				if (typeof window !== "undefined") {
-					const stored = localStorage.getItem("crm_is_complete_setup");
-					if (stored !== null) return stored === "true" || stored === "1";
-				}
-				return Boolean(firstName && phone);
-			})(),
-			completedSetup: (() => {
-				if (up?.isCompleteSetup !== undefined) return Boolean(up.isCompleteSetup);
-				if (d?.isCompleteSetup !== undefined) return Boolean(d.isCompleteSetup);
-				if (up?.isCompletedSetup !== undefined) return Boolean(up.isCompletedSetup);
-				if (d?.isCompletedSetup !== undefined) return Boolean(d.isCompletedSetup);
-				if (up?.completedSetup !== undefined) return Boolean(up.completedSetup);
-				if (d?.completedSetup !== undefined) return Boolean(d.completedSetup);
-				if (typeof window !== "undefined") {
-					const stored = localStorage.getItem("crm_is_complete_setup");
-					if (stored !== null) return stored === "true" || stored === "1";
-				}
-				return Boolean(firstName && phone);
-			})(),
+			isCompleteSetup: resolvedCompletedSetup,
+			isCompletedSetup: resolvedCompletedSetup,
+			completedSetup: resolvedCompletedSetup,
 			lastLoginAt: up?.lastLogin || up?.lastLoginAt || d?.lastLoginAt || null,
 			accountType: d?.accountType || (d?.systemAdmin ? "SYSTEM_ADMIN" : "USER"),
 		};
@@ -567,6 +549,39 @@ export const profileApi = {
 		} catch {}
 	},
 	update: async (body: any) => {
+		const isSystemAdmin = Boolean(
+			body?.isSystemAdmin || profileApi.getCachedProfile()?.isSystemAdmin,
+		);
+
+		if (isSystemAdmin) {
+			const adminPayload: Record<string, any> = {
+				displayName:
+					body.displayName ??
+					([body.firstname || body.firstName, body.lastname || body.lastName]
+						.filter(Boolean)
+						.join(" ")
+						.trim() || undefined),
+				email: body.email || undefined,
+				phoneNumber:
+					body.phoneNumber ||
+					body.primaryPhone ||
+					body.contact ||
+					body.phone ||
+					undefined,
+				notes: body.notes ?? body.remark ?? undefined,
+				imageUrl:
+					body.imageUrl !== undefined
+						? body.imageUrl
+						: body.avatarKey || body.avatarUrl,
+			};
+			const res = await api.put("/system_admins/me", adminPayload);
+			if (typeof window !== "undefined") {
+				localStorage.setItem("crm_is_complete_setup", "true");
+				document.cookie = `crm_is_complete_setup=true; path=/; max-age=604800; SameSite=Lax`;
+			}
+			return res.data;
+		}
+
 		const payload: any = {
 			firstname: body.firstname || body.firstName,
 			lastname: body.lastname || body.lastName,
@@ -609,7 +624,19 @@ export const profileApi = {
 				return r.data;
 			});
 	},
-	updateAvatarUrl: async (userId: string | number, imageUrl: string) => {
+	updateAvatarUrl: async (
+		userId: string | number,
+		imageUrl: string,
+		isSystemAdmin?: boolean,
+	) => {
+		const isAdmin = Boolean(
+			isSystemAdmin ?? profileApi.getCachedProfile()?.isSystemAdmin,
+		);
+		if (isAdmin) {
+			return api
+				.patch<any>("/system_admins/me/image-url", { imageUrl })
+				.then((r) => r.data);
+		}
 		return api
 			.patch<any>(`/users/${userId}/image-url`, { imageUrl })
 			.catch((err: any) => {
