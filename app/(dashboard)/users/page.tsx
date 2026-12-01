@@ -136,6 +136,7 @@ import {
 } from "@/components/ui-custom/modern-tabs";
 import { UserAuditLogsSection } from "@/components/users/user-audit-logs-section";
 import { UserAuditLogsModal } from "@/components/users/user-audit-logs-modal";
+import { AdminEditUserModal } from "@/components/users/admin-edit-user-modal";
 import {
 	DataTable,
 	ColumnDef,
@@ -252,7 +253,7 @@ const registerFormSchema = z.object({
 export default function UsersPage() {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const { can } = usePermissions();
+	const { can, isAdminOrSuper } = usePermissions();
 	const canCreateUser = can("USER", "CREATE");
 	const canUpdateUser = can("USER", "UPDATE");
 	const canDeleteUser = can("USER", "DELETE");
@@ -267,6 +268,9 @@ export default function UsersPage() {
 	const [activeModalTab, setActiveModalTab] = useState<"profile" | "audit">(
 		"profile",
 	);
+
+	// Admin Edit Full User Info Modal
+	const [editingUserInfo, setEditingUserInfo] = useState<User | null>(null);
 
 	// Standalone Audit Logs Modal
 	const [auditLogsUser, setAuditLogsUser] = useState<User | null>(null);
@@ -1110,6 +1114,13 @@ export default function UsersPage() {
 			),
 			onClick: (user) => setAuditLogsUser(user),
 		});
+		if (isAdminOrSuper) {
+			actions.push({
+				label: t("users.editUserInfo", "Edit User Info"),
+				icon: <Edit3 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />,
+				onClick: (user) => setEditingUserInfo(user),
+			});
+		}
 		if (canUpdateUser) {
 			actions.push({
 				label: t("users.manageRolesStatus"),
@@ -1150,7 +1161,7 @@ export default function UsersPage() {
 			});
 		}
 		return actions;
-	}, [canCreateUser, canUpdateUser, t]);
+	}, [canCreateUser, canUpdateUser, isAdminOrSuper, t]);
 
 	return (
 		<PermissionGuard resource="USER" action="READ">
@@ -1244,6 +1255,18 @@ export default function UsersPage() {
 						>
 							{t("users.resetPassword", "Reset Password")}
 						</ModernModalActionButton>
+						{isAdminOrSuper && (
+							<ModernModalActionButton
+								onClick={() => {
+									const targetUser = viewingUser;
+									if (targetUser) setEditingUserInfo(targetUser);
+								}}
+								className="border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50"
+								icon={<Edit3 className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />}
+							>
+								{t("users.editUserInfo", "Edit User Info")}
+							</ModernModalActionButton>
+						)}
 						<ModernModalSubmitButton
 							onClick={() => {
 								const targetUser = viewingUser;
@@ -1354,6 +1377,18 @@ export default function UsersPage() {
 													<Lock className="h-3 w-3 mr-1" /> Password Reset Required
 												</Badge>
 											)}
+											{/* {isAdminOrSuper && (
+												<Button
+													type="button"
+													size="sm"
+													variant="outline"
+													onClick={() => setEditingUserInfo(viewingUser)}
+													className="h-7 px-2.5 text-xs font-semibold border-indigo-200 bg-white/80 text-indigo-700 hover:bg-indigo-50 hover:text-indigo-800 dark:border-indigo-800 dark:bg-slate-900/80 dark:text-indigo-300 dark:hover:bg-indigo-950/50 gap-1.5 rounded-lg shadow-2xs"
+												>
+													<Edit3 className="h-3.5 w-3.5" />
+													{t("users.editUserInfo", "Edit User Info")}
+												</Button>
+											)} */}
 										</div>
 									</div>
 
@@ -2503,6 +2538,22 @@ export default function UsersPage() {
           queryClient.invalidateQueries({ queryKey: ["users"] })
         }}
       /> */}
+			{/* Admin Edit Full User Info Modal */}
+			{isAdminOrSuper && (
+				<AdminEditUserModal
+					open={!!editingUserInfo}
+					onOpenChange={(open) => !open && setEditingUserInfo(null)}
+					user={editingUserInfo}
+					roles={rolesData?.items || []}
+					divisions={_divisionsData?.items || []}
+					departments={_departmentsData?.items || []}
+					onSuccess={(updatedUser) => {
+						if (viewingUser && String(viewingUser.id) === String(updatedUser.id)) {
+							setViewingUser(updatedUser);
+						}
+					}}
+				/>
+			)}
 		</div>
 	</PermissionGuard>
 	);
