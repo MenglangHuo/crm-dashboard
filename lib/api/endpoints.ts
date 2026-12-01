@@ -1801,6 +1801,37 @@ export const usersApi = {
 		id: string | number,
 		body: { roleIds?: (string | number)[]; active?: boolean; status?: string },
 	) => api.put<User>(`/users/${id}`, body).then((r) => r.data),
+	adminUpdate: (id: string | number, body: Record<string, any>) => {
+		const payload: Record<string, any> = { ...body };
+		const normalizeDate = (val: any) => {
+			if (!val || typeof val !== "string" || !val.trim()) return undefined;
+			const str = val.trim();
+			const dmy = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+			if (dmy) {
+				return `${dmy[1].padStart(2, "0")}-${dmy[2].padStart(2, "0")}-${dmy[3]}`;
+			}
+			const ymd = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+			if (ymd) {
+				return `${ymd[3].padStart(2, "0")}-${ymd[2].padStart(2, "0")}-${ymd[1]}`;
+			}
+			return str;
+		};
+		if (payload.dob !== undefined) {
+			payload.dob = normalizeDate(payload.dob) ?? null;
+		}
+		if (payload.employmentDate !== undefined) {
+			payload.employmentDate = normalizeDate(payload.employmentDate) ?? null;
+		}
+		return api
+			.put<User>(`/users/${id}`, payload)
+			.catch((err: any) => {
+				if (err?.status === 405 || err?.response?.status === 405) {
+					return api.patch<User>(`/users/${id}`, payload);
+				}
+				throw err;
+			})
+			.then((r) => r.data);
+	},
 	assignRoles: (id: string | number, roleIds: (string | number)[]) =>
 		api
 			.post<User>(`/users/${id}/roles`, {

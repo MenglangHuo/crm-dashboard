@@ -7,6 +7,7 @@ import {
 	checkCanAny,
 	extractAllAuthorities,
 	getClientAccessToken,
+	isAnyAdmin,
 	isUserAdmin,
 	isUserSale,
 	normalizePermissionKey,
@@ -63,6 +64,11 @@ export function usePermissions() {
 		if (!isMounted) return false;
 		return isUserAdmin(authorities);
 	}, [isMounted, authorities]);
+
+	const isAdminOrSuper = useMemo(() => {
+		if (!isMounted) return false;
+		return isAnyAdmin(userProfile, authorities);
+	}, [isMounted, userProfile, authorities]);
 
 	const isSale = useMemo(() => {
 		if (!isMounted) return false;
@@ -302,6 +308,7 @@ export function usePermissions() {
 		isLoading,
 		error,
 		isAdmin,
+		isAdminOrSuper,
 		isSale,
 		// Declarative checkers
 		can,
