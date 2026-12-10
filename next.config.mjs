@@ -76,6 +76,21 @@ const nextConfig = {
 				destination: `${apiBackend}/api/public/:path*`,
 			},
 		];
+
+		const pushBackend = (
+			process.env.PUSH_SERVICE_BACKEND_URL ||
+			process.env.NEXT_PUBLIC_PUSH_SERVICE_URL ||
+			""
+		)
+			.trim()
+			.replace(/\/+$/, "");
+		if (pushBackend) {
+			rules.push({
+				source: "/push-notifications/:path*",
+				destination: `${pushBackend}/push-notifications/:path*`,
+			});
+		}
+
 		return {
 			fallback: rules,
 		};
