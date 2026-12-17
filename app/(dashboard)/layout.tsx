@@ -2,6 +2,7 @@ import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Header } from "@/components/header";
 import { CompanyProvider } from "@/components/providers/company-context";
+import { CrmAiLauncher } from "@/components/ai/crm-ai-launcher";
 
 export default function DashboardLayout({
 	children,
@@ -19,6 +20,7 @@ export default function DashboardLayout({
 					</main>
 				</SidebarInset>
 			</SidebarProvider>
+			<CrmAiLauncher />
 		</CompanyProvider>
 	);
 }

@@ -5,6 +5,8 @@ import {
 	StockProductDetailModal,
 } from "@/components/inventory";
 import { StockAdjustmentsAuditView } from "@/components/inventory/stock-adjustments-audit-view";
+import { StockTransferModal } from "@/components/inventory/stock-transfer-modal";
+import { StockTakeModal } from "@/components/inventory/stock-take-modal";
 import { Badge } from "@/components/ui/badge";
 import {
 	Card,
@@ -452,13 +454,17 @@ function getNormalizedVariantStockData(
       }
     }
 
-    // Check if marked as base
-    const isBase = Boolean(
-      u.isBase ||
-      u.is_base ||
-      (u.unitId && u.baseUnitId && String(u.unitId) === String(u.baseUnitId)) ||
-      (baseQty === 1 && !u.parentUnitId),
-    );
+    // Check if marked as base: respect explicit API boolean when provided
+    const hasExplicitIsBase =
+      typeof u.isBase === "boolean" || typeof u.is_base === "boolean";
+    const isBase = hasExplicitIsBase
+      ? Boolean(u.isBase ?? u.is_base)
+      : Boolean(
+          (u.unitId &&
+            u.baseUnitId &&
+            String(u.unitId) === String(u.baseUnitId)) ||
+            (baseQty === 1 && !u.parentUnitId),
+        );
 
     return {
       unitId: u.unitId ?? u.id,
@@ -489,8 +495,14 @@ function getNormalizedVariantStockData(
     if (baseUnitCandidate) baseUnitCandidate.isBase = true;
   }
 
-  // If base unit price is 0, check variant-level fallback price
-  if (baseUnitCandidate && baseUnitCandidate.sellingPrice === 0) {
+  // Root (smallest, baseQuantity === 1) unit is the reference for stock counts, cost, and baseQuantity multipliers
+  const rootUnitCandidate =
+    mappedUnits.find((u) => u.baseQuantity === 1 && !u.parentUnitId) ||
+    mappedUnits.slice().sort((a, b) => a.baseQuantity - b.baseQuantity)[0] ||
+    baseUnitCandidate;
+
+  // If base/root unit price is 0, check variant-level fallback price
+  if (rootUnitCandidate && rootUnitCandidate.sellingPrice === 0) {
     const fallbackVarPrice = Number(
       (v as any).sellingPrice ??
         (v as any).price ??
@@ -500,13 +512,15 @@ function getNormalizedVariantStockData(
         0,
     );
     if (fallbackVarPrice > 0) {
-      baseUnitCandidate.sellingPrice = fallbackVarPrice;
+      rootUnitCandidate.sellingPrice = fallbackVarPrice;
     }
   }
 
-  const baseUnitPrice = baseUnitCandidate?.sellingPrice ?? 0;
+  const baseUnitPrice = rootUnitCandidate?.sellingPrice ?? baseUnitCandidate?.sellingPrice ?? 0;
   const baseUnitName =
     baseUnitCandidate?.unitName || summary?.baseUnit || "Pcs";
+  const rootUnitName =
+    rootUnitCandidate?.unitName || summary?.baseUnit || baseUnitName;
 
   // Map of unit names by unitId for parentUnitName resolution
   const unitNameMap = new Map<string | number, string>();
@@ -526,7 +540,7 @@ function getNormalizedVariantStockData(
 
   // 2. Final normalization with parent names, price per base unit, formulas, and conversions
   const normalizedUnits: NormalizedStockUnit[] = mappedUnits.map((u) => {
-    // Resolve parent unit name
+    // Resolve parent unit name (only for units that actually have a parent or baseQuantity > 1)
     let parentName = u.parentUnitName;
     if (
       !parentName &&
@@ -535,15 +549,14 @@ function getNormalizedVariantStockData(
     ) {
       parentName = unitNameMap.get(String(u.parentUnitId))!;
     }
-    if (!parentName && !u.isBase) {
-      parentName = baseUnitName;
+    if (!parentName && (u.baseQuantity > 1 || Boolean(u.parentUnitId))) {
+      parentName = rootUnitName;
     }
 
-    // Resolve price: if a package unit has price 0, but base price is > 0, estimate it
+    // Resolve price: if a package unit has price 0, but root unit price is > 0, estimate it
     let unitPrice = u.sellingPrice;
     if (
       unitPrice === 0 &&
-      !u.isBase &&
       baseUnitPrice > 0 &&
       u.baseQuantity > 1
     ) {
@@ -551,11 +564,11 @@ function getNormalizedVariantStockData(
     }
 
     const pricePerBaseUnit =
-      u.isBase || u.baseQuantity <= 1 ? unitPrice : unitPrice / u.baseQuantity;
+      u.baseQuantity <= 1 ? unitPrice : unitPrice / u.baseQuantity;
 
-    // Calculate savings percent vs single base unit
+    // Calculate savings percent vs single root unit
     let savingsPercent: number | null = null;
-    if (!u.isBase && baseUnitPrice > 0 && pricePerBaseUnit < baseUnitPrice) {
+    if (u.baseQuantity > 1 && baseUnitPrice > 0 && pricePerBaseUnit < baseUnitPrice) {
       savingsPercent = Math.round(
         ((baseUnitPrice - pricePerBaseUnit) / baseUnitPrice) * 100,
       );
@@ -563,17 +576,17 @@ function getNormalizedVariantStockData(
 
     // Construct accurate, readable formula text
     let formulaText = "";
-    if (u.isBase) {
-      formulaText = `1 ${u.unitName} (Base)`;
+    if (u.baseQuantity <= 1 && !u.parentUnitId) {
+      formulaText = u.isBase ? `1 ${u.unitName} (Base)` : `1 ${u.unitName}`;
     } else {
       const pQty = u.parentQuantity ?? u.baseQuantity;
-      const isParentDifferentFromBase =
-        parentName && parentName !== baseUnitName && u.baseQuantity !== pQty;
+      const isParentDifferentFromRoot =
+        parentName && parentName !== rootUnitName && u.baseQuantity !== pQty;
 
-      if (isParentDifferentFromBase) {
-        formulaText = `1 ${u.unitName} = ${pQty} ${parentName} (${u.baseQuantity} ${baseUnitName})`;
+      if (isParentDifferentFromRoot) {
+        formulaText = `1 ${u.unitName} = ${pQty} ${parentName} (${u.baseQuantity} ${rootUnitName})`;
       } else {
-        formulaText = `1 ${u.unitName} = ${pQty} ${parentName || baseUnitName}`;
+        formulaText = `1 ${u.unitName} = ${pQty} ${parentName || rootUnitName}`;
       }
     }
 
@@ -581,11 +594,12 @@ function getNormalizedVariantStockData(
     const divisor = u.baseQuantity > 0 ? u.baseQuantity : 1;
     const availableWhole = Math.floor(availableStock / divisor);
     const availableRemainder = availableStock % divisor;
-    const availableEquivalentStr = u.isBase
-      ? `${availableStock} ${u.unitName}`
-      : availableWhole > 0
-        ? `${availableWhole} ${u.unitName}${availableRemainder > 0 ? ` + ${availableRemainder} ${baseUnitName}` : ""}`
-        : `${availableRemainder} ${baseUnitName}`;
+    const availableEquivalentStr =
+      u.baseQuantity <= 1
+        ? `${availableStock} ${u.unitName}`
+        : availableWhole > 0
+          ? `${availableWhole} ${u.unitName}${availableRemainder > 0 ? ` + ${availableRemainder} ${rootUnitName}` : ""}`
+          : `${availableRemainder} ${rootUnitName}`;
 
     const basePrice = Number(
       u.rawBasePrice !== undefined && u.rawBasePrice !== null && Number(u.rawBasePrice) > 0
@@ -605,8 +619,6 @@ function getNormalizedVariantStockData(
     if (discountPercentage === 0 && basePrice > 0 && finalPrice < basePrice) {
       discountPercentage =
         Math.round(((basePrice - finalPrice) / basePrice) * 10000) / 100;
-    } else if (discountPercentage === 0 && savingsPercent !== null && savingsPercent > 0) {
-      discountPercentage = savingsPercent;
     }
 
     const discountNote =
@@ -634,11 +646,14 @@ function getNormalizedVariantStockData(
     };
   });
 
-  // Sort units: base first, then by ascending baseQuantity
+  // Sort units by ascending baseQuantity (smallest to largest), with isBase breaking ties
   normalizedUnits.sort((a, b) => {
+    if (a.baseQuantity !== b.baseQuantity) {
+      return a.baseQuantity - b.baseQuantity;
+    }
     if (a.isBase && !b.isBase) return -1;
     if (!a.isBase && b.isBase) return 1;
-    return a.baseQuantity - b.baseQuantity;
+    return 0;
   });
 
   const finalBaseUnit =
@@ -647,19 +662,17 @@ function getNormalizedVariantStockData(
 
   // Smart stock decomposition (e.g. 245 Pcs = 2 Boxes, 4 Packs, 5 Pcs)
   let smartStockDecomposition = "";
+  const decomposableUnits = normalizedUnits
+    .filter((u) => u.baseQuantity > 1)
+    .sort((a, b) => b.baseQuantity - a.baseQuantity);
   if (availableStock <= 0) {
-    smartStockDecomposition = `0 ${baseUnitName}`;
-  } else if (packageUnits.length === 0) {
-    smartStockDecomposition = `${availableStock} ${baseUnitName}`;
+    smartStockDecomposition = `0 ${rootUnitName}`;
+  } else if (decomposableUnits.length === 0) {
+    smartStockDecomposition = `${availableStock} ${rootUnitName}`;
   } else {
-    // Sort package units descending by baseQuantity
-    const descPkgUnits = packageUnits
-      .slice()
-      .sort((a, b) => b.baseQuantity - a.baseQuantity);
     let rem = availableStock;
     const parts: string[] = [];
-    for (const pu of descPkgUnits) {
-      if (pu.baseQuantity <= 1) continue;
+    for (const pu of decomposableUnits) {
       const count = Math.floor(rem / pu.baseQuantity);
       if (count > 0) {
         parts.push(`${count} ${pu.unitName}`);
@@ -667,7 +680,7 @@ function getNormalizedVariantStockData(
       }
     }
     if (rem > 0 || parts.length === 0) {
-      parts.push(`${rem} ${baseUnitName}`);
+      parts.push(`${rem} ${rootUnitName}`);
     }
     smartStockDecomposition = parts.join(", ");
   }
@@ -807,10 +820,10 @@ function UnitPricingPopover({
                     ${u.sellingPrice.toFixed(2)}
                   </span>
                 </div>
-                {!u.isBase && (
+                {u.baseQuantity > 1 && (
                   <div className="flex items-center justify-end gap-1">
                     <span className="text-[9px] font-mono text-muted-foreground">
-                      (${u.pricePerBaseUnit.toFixed(2)}/{baseUnit.unitName})
+                      (${u.pricePerBaseUnit.toFixed(2)}/{(allUnits[0] || baseUnit).unitName})
                     </span>
                     {u.savingsPercent && u.savingsPercent > 0 ? (
                       <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1 rounded border border-emerald-200">
@@ -827,11 +840,11 @@ function UnitPricingPopover({
         {cost > 0 && (
           <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-mono text-muted-foreground">
             <span>
-              Base Cost: ${cost.toFixed(2)}/{baseUnit.unitName}
+              Base Cost: ${cost.toFixed(2)}/{(allUnits[0] || baseUnit).unitName}
             </span>
             {basePrice > 0 && (
               <span className="text-emerald-600 font-semibold">
-                Margin: {(((basePrice - cost) / basePrice) * 100).toFixed(0)}%
+                Margin: {(((basePrice - cost * (baseUnit.baseQuantity || 1)) / basePrice) * 100).toFixed(0)}%
               </span>
             )}
           </div>
@@ -1336,6 +1349,10 @@ function StockPageContent() {
   // Stock Import Studio Modal State
   const [isImportDialogOpen, setIsImportDialogOpen] = useState(false);
 
+  // Stock Transfer & Stock-Take Modals State
+  const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+  const [isStockTakeModalOpen, setIsStockTakeModalOpen] = useState(false);
+
   // Product Detail Pop-up Modal State
   const [selectedProductForModal, setSelectedProductForModal] =
     useState<StockProductItem | null>(null);
@@ -1347,6 +1364,8 @@ function StockPageContent() {
     isFilterStudioOpen ||
     isAdjustModalOpen ||
     isImportDialogOpen ||
+    isTransferModalOpen ||
+    isStockTakeModalOpen ||
     !!selectedVariantForMovements ||
     !!selectedProductForModal;
 
@@ -1372,6 +1391,7 @@ function StockPageContent() {
     queryKey: ["products-all-stock"],
     queryFn: () => productsApi.list({ limit: 500 }),
     staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
   });
 
   // Product & Variant Image Lookup Map for instant fallback resolution
@@ -1515,7 +1535,8 @@ function StockPageContent() {
   } = useQuery({
     queryKey: ["stocks-search-v1", searchPayload],
     queryFn: () => stocksApi.search(searchPayload),
-    staleTime: 0,
+    staleTime: 30 * 1000,
+    refetchOnWindowFocus: false,
   });
 
   // Extract products content from response
@@ -1550,6 +1571,8 @@ function StockPageContent() {
   const { data: lowStockResponse, isLoading: isLoadingLowStock } = useQuery({
     queryKey: ["stocks-low-stock-v1", lowStockPage],
     queryFn: () => stocksApi.getLowStock({ page: lowStockPage, size: 10 }),
+    staleTime: 60 * 1000,
+    refetchOnWindowFocus: false,
   });
   const lowStockProducts: StockProductItem[] =
     lowStockResponse?.content ||
@@ -1564,6 +1587,8 @@ function StockPageContent() {
   const { data: outStockResponse, isLoading: isLoadingOutStock } = useQuery({
     queryKey: ["stocks-out-of-stock-v1", outStockPage],
     queryFn: () => stocksApi.getOutOfStock({ page: outStockPage, size: 10 }),
+    staleTime: 60 * 1000,
+    refetchOnWindowFocus: false,
   });
   const outStockProducts: StockProductItem[] =
     outStockResponse?.content ||
@@ -1571,6 +1596,20 @@ function StockPageContent() {
     (Array.isArray(outStockResponse) ? outStockResponse : []);
   const outStockTotal =
     outStockResponse?.totalElements ?? outStockProducts.length;
+
+  // Memoize normalized stock data per variant to avoid recomputing unit normalization on every render
+  const variantStockDataMap = useMemo(() => {
+    const map = new Map<string | number, NormalizedVariantStockData>();
+    searchStockData.forEach((product) => {
+      (product.variants || []).forEach((v) => {
+        const key = v.variantId ?? v.sku;
+        if (key !== undefined && !map.has(key)) {
+          map.set(key, getNormalizedVariantStockData(v, product, variantDetailsMap));
+        }
+      });
+    });
+    return map;
+  }, [searchStockData, variantDetailsMap]);
 
   // ------------------------------------------------------------
   // Variant Stock Movements Modal Query (GET /api/v1/stock-movements/variant/{variantId}/warehouse/{warehouseId})
@@ -1976,6 +2015,22 @@ function StockPageContent() {
                 >
                   <Scale className="h-4 w-4" />
                   <span>{t("stocks.adjustStock")}</span>
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => setIsTransferModalOpen(true)}
+                  className="h-10 px-3.5 rounded-xl border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/40 font-bold text-xs gap-1.5"
+                >
+                  <ArrowLeftRight className="h-4 w-4" />
+                  <span>Transfer</span>
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => setIsStockTakeModalOpen(true)}
+                  className="h-10 px-3.5 rounded-xl border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 font-bold text-xs gap-1.5"
+                >
+                  <Boxes className="h-4 w-4" />
+                  <span>Stock-Take</span>
                 </Button>
               </PermissionGate>
 
@@ -2655,12 +2710,14 @@ function StockPageContent() {
                           (variants.length === 1 ? variants[0]?.sku : null);
 
                         // Calculate aggregated cost and price ranges for parent row
-                        const variantStockDataList = variants.map((v) =>
-                          getNormalizedVariantStockData(
-                            v,
-                            product,
-                            variantDetailsMap,
-                          ),
+                        const variantStockDataList = variants.map(
+                          (v) =>
+                            variantStockDataMap.get(v.variantId ?? v.sku) ??
+                            getNormalizedVariantStockData(
+                              v,
+                              product,
+                              variantDetailsMap,
+                            ),
                         );
                         const allCosts = variantStockDataList
                           .map((s) => s.cost)
@@ -3054,6 +3111,10 @@ function StockPageContent() {
                                                     displayedVariants.map(
                                                       (v: StockVariantItem) => {
                                                         const stockData =
+                                                          variantStockDataMap.get(
+                                                            v.variantId ??
+                                                              v.sku,
+                                                          ) ??
                                                           getNormalizedVariantStockData(
                                                             v,
                                                             product,
@@ -3189,7 +3250,7 @@ function StockPageContent() {
                                                                     >
                                                                       <span className="font-bold text-foreground">
                                                                         {
-                                                                          u.parentQuantity?u.parentQuantity.toLocaleString():"1"
+                                                                          ((u.parentQuantity && u.parentQuantity > 0 ? u.parentQuantity : u.baseQuantity) || 1).toLocaleString()
                                                                         }
                                                                         
                                                                       </span>
@@ -4425,6 +4486,16 @@ function StockPageContent() {
           queryClient.invalidateQueries({ queryKey: ["stocks-search-v1"] });
           queryClient.invalidateQueries({ queryKey: ["stock-movements"] });
         }}
+      />
+
+      <StockTransferModal
+        open={isTransferModalOpen}
+        onOpenChange={setIsTransferModalOpen}
+      />
+
+      <StockTakeModal
+        open={isStockTakeModalOpen}
+        onOpenChange={setIsStockTakeModalOpen}
       />
 
       {/* ============================================================ */}

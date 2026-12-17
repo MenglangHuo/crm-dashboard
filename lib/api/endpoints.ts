@@ -85,6 +85,7 @@ import type {
 	ProductAddUnitsInput,
 	ProductSearchRequest,
 	Province,
+	ReceiveImportRequest,
 	RefundInvoiceRequest,
 	RegisterCompanyPayload,
 	RegistrationTokenResponse,
@@ -102,6 +103,8 @@ import type {
 	StockCheckRequest,
 	StockCheckResponse,
 	StockMovement,
+	StockTakePayload,
+	StockTransferPayload,
 	SubmissionFilterParams,
 	SubmitEvaluationRequest,
 	Supplier,
@@ -336,7 +339,7 @@ export const authApi = {
 	changePassword: (body: { currentPassword: string; newPassword: string }) =>
 		api.post<string>("/auth/change-password", body).then((r) => r.data),
 	registerByAdmin: (body: any) =>
-		api.post("/auth/register-by-admin", body).then((r) => r.data),
+		api.post("/users/register-new-user", body).then((r) => r.data),
 	registerCompany: (body: RegisterCompanyPayload) =>
 		api.post<any>("/auth/register-company", body).then((r) => r.data),
 	sendRegistrationOtp: (body: SendRegistrationOtpPayload) =>
@@ -892,6 +895,9 @@ function mapCompanyToBackend(c: any): any {
 		note: note || description,
 		username: username || ownerUsername,
 		ownerUsername: ownerUsername || username,
+		adminUsername: rest.adminUsername || ownerUsername || username,
+		adminPassword: rest.adminPassword || rest.ownerPassword,
+		adminPhone: rest.adminPhone || phoneNumber || phone,
 	};
 }
 
@@ -3040,7 +3046,7 @@ export const productsApi = {
 		api.get<any[]>(`/products/${productId}/units`).then((r) => r.data || []),
 	deleteProductUnit: (productId: string | number, unitId: string | number) =>
 		api
-			.delete<void>(`/products/${productId}/units/${unitId}`)
+			.patch<void>(`/products/${productId}/units/${unitId}`)
 			.then((r) => r.data),
 	getVariantUnits: (variantId: string | number) =>
 		api
@@ -3301,6 +3307,10 @@ export const stocksApi = {
 			.then((r) => r.data),
 	adjust: (body: StockAdjustmentPayload) =>
 		api.post<any>("/stocks/adjust", body).then((r) => r.data),
+	transfer: (body: StockTransferPayload) =>
+		api.post<any>("/stocks/transfer", body).then((r) => r.data),
+	stockTake: (body: StockTakePayload) =>
+		api.put<any>("/stocks/stock-take", body).then((r) => r.data),
 };
 
 export const stockMovementsApi = {
@@ -3617,19 +3627,27 @@ export const inventoryImportsApi = {
 			note: body.note || body.notes || "",
 			importDate: body.importDate || new Date().toISOString(),
 			warehouseId: body.warehouseId ? Number(body.warehouseId) : undefined,
+			isDirectStock: body.isDirectStock ?? true,
 			items: Array.isArray(body.items)
-				? body.items.map((it: any) => ({
-						variantId: Number(it.variantId || it.productId) || 1,
-						unitId: Number(it.unitId) || 1,
-						quantity: Number(it.quantity) || 1,
-						unitCost: Number(it.unitCost ?? it.cost ?? 0),
-						untiPrice: Number(
-							it.untiPrice ?? it.unitPrice ?? it.price ?? it.unitCost ?? 0,
-						),
-						unitPrice: Number(
-							it.unitPrice ?? it.untiPrice ?? it.price ?? it.unitCost ?? 0,
-						),
-					}))
+				? body.items.map((it: any) => {
+						const rawPrice =
+							it.unitPrice ?? it.untiPrice ?? it.price ?? undefined;
+						const hasPrice =
+							rawPrice !== undefined &&
+							rawPrice !== null &&
+							rawPrice !== "";
+						const normalizedPrice = hasPrice ? Number(rawPrice) : undefined;
+						return {
+							variantId: Number(it.variantId || it.productId) || 1,
+							unitId: Number(it.unitId) || 1,
+							quantity: Number(it.quantity) || 1,
+							unitCost: Number(it.unitCost ?? it.cost ?? 0),
+							updateCatalogPrice: Boolean(it.updateCatalogPrice),
+							...(normalizedPrice !== undefined && !Number.isNaN(normalizedPrice)
+								? { unitPrice: normalizedPrice }
+								: {}),
+						};
+					})
 				: [],
 		};
 		return api
@@ -3640,6 +3658,8 @@ export const inventoryImportsApi = {
 		api
 			.put<InventoryImport>(`/imports/${id}`, body)
 			.then((r) => mapInventoryImportFromBackend(r.data)),
+	receive: (id: string | number, body: ReceiveImportRequest) =>
+		api.post<any>(`/imports/${id}/receive`, body).then((r) => r.data),
 	remove: (id: string | number) =>
 		api.delete(`/imports/${id}`).then((r) => r.data),
 };
@@ -3721,12 +3741,16 @@ export const ordersApi = {
 		id: string | number,
 		approvalType: string = "AUTO",
 		reason?: string,
-	) =>
-		api
+	) => {
+		const key = String(approvalType || "AUTO").trim().toUpperCase();
+		const normalized =
+			key === "SALE_MANAGER" ? "SALE" : key === "STOCKKEEPER" ? "STOCK" : key || "AUTO";
+		return api
 			.post<Order>(`/orders/${id}/approve`, null, {
-				params: { approvalType, reason },
+				params: { approvalType: normalized, reason },
 			})
-			.then((r) => r.data),
+			.then((r) => r.data);
+	},
 	rejectOrder: (id: string | number, reason?: string) =>
 		api
 			.post<Order>(`/orders/${id}/reject`, null, { params: { reason } })
@@ -4142,6 +4166,12 @@ export const paymentTermsApi = {
 				const payload = r.data?.data ?? r.data;
 				return Array.isArray(payload) ? payload : [];
 			}),
+	search: (payload: any = {}, companyId?: string | number) =>
+		api
+			.post<any>("/payment-terms/search", payload, {
+				params: companyId ? { companyId } : undefined,
+			})
+			.then((r) => normalizePaged<any>(r.data)),
 	get: (id: string | number, companyId?: string | number) =>
 		api
 			.get<any>(`/payment-terms/${id}`, {

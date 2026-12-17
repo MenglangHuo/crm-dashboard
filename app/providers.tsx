@@ -48,6 +48,7 @@ const ThemeCustomizerModal = dynamic(
 import { I18nProvider } from "@/lib/i18n/context";
 import type { Locale } from "@/types/i18n";
 import { SplashScreen, SplashScreenProvider } from "@/components/splash-screen";
+import { PushNotificationProvider } from "@/components/providers/push-notification-provider";
 
 export function Providers({
 	initialLocale,
@@ -81,6 +82,7 @@ export function Providers({
 						<QueryClientProvider client={queryClient}>
 							<QuickActionProvider>
 								<SplashScreen />
+								<PushNotificationProvider />
 								{children}
 								<CommandPalette />
 								<UnifiedLoanWizardModal />

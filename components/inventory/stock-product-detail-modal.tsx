@@ -181,12 +181,14 @@ export function getNormalizedVariantStockData(
 			}
 		}
 
-		const isBase = Boolean(
-			u.isBase ||
-				u.is_base ||
-				(u.unitId && u.baseUnitId && String(u.unitId) === String(u.baseUnitId)) ||
-				(baseQty === 1 && !u.parentUnitId),
-		);
+		const hasExplicitIsBase =
+			typeof u.isBase === "boolean" || typeof u.is_base === "boolean";
+		const isBase = hasExplicitIsBase
+			? Boolean(u.isBase ?? u.is_base)
+			: Boolean(
+					(u.unitId && u.baseUnitId && String(u.unitId) === String(u.baseUnitId)) ||
+						(baseQty === 1 && !u.parentUnitId),
+				);
 
 		return {
 			unitId: u.unitId ?? u.id,
@@ -213,7 +215,12 @@ export function getNormalizedVariantStockData(
 		if (baseUnitCandidate) baseUnitCandidate.isBase = true;
 	}
 
-	if (baseUnitCandidate && baseUnitCandidate.sellingPrice === 0) {
+	const rootUnitCandidate =
+		mappedUnits.find((u) => u.baseQuantity === 1 && !u.parentUnitId) ||
+		mappedUnits.slice().sort((a, b) => a.baseQuantity - b.baseQuantity)[0] ||
+		baseUnitCandidate;
+
+	if (rootUnitCandidate && rootUnitCandidate.sellingPrice === 0) {
 		const fallbackVarPrice = Number(
 			(v as any).sellingPrice ??
 				(v as any).price ??
@@ -223,13 +230,15 @@ export function getNormalizedVariantStockData(
 				0,
 		);
 		if (fallbackVarPrice > 0) {
-			baseUnitCandidate.sellingPrice = fallbackVarPrice;
+			rootUnitCandidate.sellingPrice = fallbackVarPrice;
 		}
 	}
 
-	const baseUnitPrice = baseUnitCandidate?.sellingPrice ?? 0;
+	const baseUnitPrice = rootUnitCandidate?.sellingPrice ?? baseUnitCandidate?.sellingPrice ?? 0;
 	const baseUnitName =
 		baseUnitCandidate?.unitName || summary?.baseUnit || "Pcs";
+	const rootUnitName =
+		rootUnitCandidate?.unitName || summary?.baseUnit || baseUnitName;
 
 	const unitNameMap = new Map<string | number, string>();
 	mappedUnits.forEach((u) => {
@@ -255,14 +264,13 @@ export function getNormalizedVariantStockData(
 		) {
 			parentName = unitNameMap.get(String(u.parentUnitId))!;
 		}
-		if (!parentName && !u.isBase) {
-			parentName = baseUnitName;
+		if (!parentName && (u.baseQuantity > 1 || Boolean(u.parentUnitId))) {
+			parentName = rootUnitName;
 		}
 
 		let unitPrice = u.sellingPrice;
 		if (
 			unitPrice === 0 &&
-			!u.isBase &&
 			baseUnitPrice > 0 &&
 			u.baseQuantity > 1
 		) {
@@ -270,42 +278,43 @@ export function getNormalizedVariantStockData(
 		}
 
 		const pricePerBaseUnit =
-			u.isBase || u.baseQuantity <= 1
+			u.baseQuantity <= 1
 				? unitPrice
 				: unitPrice / u.baseQuantity;
 
 		let savingsPercent: number | null = null;
-		if (!u.isBase && baseUnitPrice > 0 && pricePerBaseUnit < baseUnitPrice) {
+		if (u.baseQuantity > 1 && baseUnitPrice > 0 && pricePerBaseUnit < baseUnitPrice) {
 			savingsPercent = Math.round(
 				((baseUnitPrice - pricePerBaseUnit) / baseUnitPrice) * 100,
 			);
 		}
 
 		let formulaText = "";
-		if (u.isBase) {
-			formulaText = `1 ${u.unitName} (Base)`;
+		if (u.baseQuantity <= 1 && !u.parentUnitId) {
+			formulaText = u.isBase ? `1 ${u.unitName} (Base)` : `1 ${u.unitName}`;
 		} else {
 			const pQty = u.parentQuantity ?? u.baseQuantity;
-			const isParentDifferentFromBase =
+			const isParentDifferentFromRoot =
 				parentName &&
-				parentName !== baseUnitName &&
+				parentName !== rootUnitName &&
 				u.baseQuantity !== pQty;
 
-			if (isParentDifferentFromBase) {
-				formulaText = `1 ${u.unitName} = ${pQty} ${parentName} (${u.baseQuantity} ${baseUnitName})`;
+			if (isParentDifferentFromRoot) {
+				formulaText = `1 ${u.unitName} = ${pQty} ${parentName} (${u.baseQuantity} ${rootUnitName})`;
 			} else {
-				formulaText = `1 ${u.unitName} = ${pQty} ${parentName || baseUnitName}`;
+				formulaText = `1 ${u.unitName} = ${pQty} ${parentName || rootUnitName}`;
 			}
 		}
 
 		const divisor = u.baseQuantity > 0 ? u.baseQuantity : 1;
 		const availableWhole = Math.floor(availableStock / divisor);
 		const availableRemainder = availableStock % divisor;
-		const availableEquivalentStr = u.isBase
-			? `${availableStock} ${u.unitName}`
-			: availableWhole > 0
-				? `${availableWhole} ${u.unitName}${availableRemainder > 0 ? ` + ${availableRemainder} ${baseUnitName}` : ""}`
-				: `${availableRemainder} ${baseUnitName}`;
+		const availableEquivalentStr =
+			u.baseQuantity <= 1
+				? `${availableStock} ${u.unitName}`
+				: availableWhole > 0
+					? `${availableWhole} ${u.unitName}${availableRemainder > 0 ? ` + ${availableRemainder} ${rootUnitName}` : ""}`
+					: `${availableRemainder} ${rootUnitName}`;
 
 		return {
 			...u,
@@ -321,9 +330,12 @@ export function getNormalizedVariantStockData(
 	});
 
 	normalizedUnits.sort((a, b) => {
+		if (a.baseQuantity !== b.baseQuantity) {
+			return a.baseQuantity - b.baseQuantity;
+		}
 		if (a.isBase && !b.isBase) return -1;
 		if (!a.isBase && b.isBase) return 1;
-		return a.baseQuantity - b.baseQuantity;
+		return 0;
 	});
 
 	const finalBaseUnit =
@@ -331,18 +343,17 @@ export function getNormalizedVariantStockData(
 	const packageUnits = normalizedUnits.filter((u) => !u.isBase);
 
 	let smartStockDecomposition = "";
+	const decomposableUnits = normalizedUnits
+		.filter((u) => u.baseQuantity > 1)
+		.sort((a, b) => b.baseQuantity - a.baseQuantity);
 	if (availableStock <= 0) {
-		smartStockDecomposition = `0 ${baseUnitName}`;
-	} else if (packageUnits.length === 0) {
-		smartStockDecomposition = `${availableStock} ${baseUnitName}`;
+		smartStockDecomposition = `0 ${rootUnitName}`;
+	} else if (decomposableUnits.length === 0) {
+		smartStockDecomposition = `${availableStock} ${rootUnitName}`;
 	} else {
-		const descPkgUnits = packageUnits
-			.slice()
-			.sort((a, b) => b.baseQuantity - a.baseQuantity);
 		let rem = availableStock;
 		const parts: string[] = [];
-		for (const pu of descPkgUnits) {
-			if (pu.baseQuantity <= 1) continue;
+		for (const pu of decomposableUnits) {
 			const count = Math.floor(rem / pu.baseQuantity);
 			if (count > 0) {
 				parts.push(`${count} ${pu.unitName}`);
@@ -350,7 +361,7 @@ export function getNormalizedVariantStockData(
 			}
 		}
 		if (rem > 0 || parts.length === 0) {
-			parts.push(`${rem} ${baseUnitName}`);
+			parts.push(`${rem} ${rootUnitName}`);
 		}
 		smartStockDecomposition = parts.join(", ");
 	}

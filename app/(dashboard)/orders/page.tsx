@@ -648,7 +648,7 @@ function OrdersPageContent() {
 			icon: <UserCheck className="h-3.5 w-3.5 text-indigo-600" />,
 			onClick: (row) => {
 				setSelectedOrder(row);
-				setApprovalScope("SALE_MANAGER");
+				setApprovalScope("SALE");
 				setIsApproveOpen(true);
 			},
 			hidden: (row) => isSale || !canApproveSale || row.status !== "POSTED",

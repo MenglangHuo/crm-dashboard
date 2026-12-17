@@ -64,4 +64,15 @@ export const env = {
 	enableDebugLogs:
 		process.env.NEXT_PUBLIC_ENABLE_DEBUG_LOGS === "true" ||
 		process.env.NODE_ENV === "development",
+
+	// Bronx CRM AI Agent & Copilot UI
+	aiChatbotEnabled:
+		process.env.NEXT_PUBLIC_AI_CHATBOT_ENABLED?.trim().toLowerCase() === "true",
+	aiAgentUrl: (
+		process.env.AI_AGENT_BACKEND_URL ||
+		process.env.NEXT_PUBLIC_AI_AGENT_URL ||
+		(process.env.NODE_ENV === "production" ? "" : "http://localhost:8095")
+	)
+		.trim()
+		.replace(/\/+(api(\/v1)?)?\/?$/, ""),
 } as const;

@@ -4,7 +4,10 @@ import { MediaPickerModal } from "@/components/attachments/media-picker-modal";
 import { PermissionGate } from "@/components/auth/permission-gate";
 import { PermissionGuard } from "@/components/auth/permission-guard";
 import { MapProductUnitModal } from "@/components/map-product-unit-modal";
-import { ProductPriceHistoryModal } from "@/components/product-price-history-modal";
+import {
+	ProductPriceHistoryContent,
+	ProductPriceHistoryModal,
+} from "@/components/product-price-history-modal";
 import { BrandGridView } from "@/components/products/brand-grid-view";
 import { CategoryGridView } from "@/components/products/category-grid-view";
 import { useCompanyContext } from "@/components/providers/company-context";
@@ -93,10 +96,7 @@ import {
 	Tag,
 	Tags,
 	Trash2,
-	TrendingDown,
-	TrendingUp,
 	Upload,
-	User,
 	X
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -477,7 +477,7 @@ function ProductsTab() {
 	// Variant & Unit Specific Price History State
 	const [selectedVariantIdForHistory, setSelectedVariantIdForHistory] =
 		useState<string | number | null>(null);
-	const [selectedUnitIdForHistory, setSelectedUnitIdForHistory] = useState<
+	const [selectedUnitIdForHistory, _setSelectedUnitIdForHistory] = useState<
 		string | number | null
 	>(null);
 
@@ -4830,211 +4830,22 @@ function ProductsTab() {
 								/>
 							</ModernTabsContent>
 
-							{/* PRICE HISTORY TAB WITH CUSTOM DATATABLE */}
+							{/* PRICE HISTORY TAB WITH TIMELINE & PRICING MATRIX */}
 							<ModernTabsContent
 								value="priceHistory"
 								className="space-y-4 mt-0"
 							>
-								<div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-800">
-									<div className="flex flex-wrap items-center gap-3">
-										{fullProduct?.variants &&
-											fullProduct.variants.length > 0 && (
-												<div className="flex items-center gap-2">
-													<History className="h-4 w-4 text-sky-500 shrink-0" />
-													<span className="text-xs font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap">
-														{t("products.variantsAndPricing")}:
-													</span>
-													<div className="w-48">
-														<ModernSelect
-															label=""
-															value={
-																selectedVariantIdForHistory
-																	? String(selectedVariantIdForHistory)
-																	: "ALL"
-															}
-															onChange={(val) =>
-																setSelectedVariantIdForHistory(
-																	val === "ALL" ? null : Number(val),
-																)
-															}
-															options={[
-																{
-																	value: "ALL",
-																	label: t("products.productVariants"),
-																},
-																...fullProduct.variants.map((v: any) => ({
-																	value: String(v.id),
-																	label: v.name,
-																})),
-															]}
-														/>
-													</div>
-												</div>
-											)}
-
-										{fullProduct?.units && fullProduct.units.length > 0 && (
-											<div className="flex items-center gap-2">
-												<Layers className="h-4 w-4 text-purple-500 shrink-0" />
-												<span className="text-xs font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap">
-													{t("products.unit")}:
-												</span>
-												<div className="w-44">
-													<ModernSelect
-														label=""
-														value={
-															selectedUnitIdForHistory
-																? String(selectedUnitIdForHistory)
-																: "ALL"
-														}
-														onChange={(val) =>
-															setSelectedUnitIdForHistory(
-																val === "ALL" ? null : Number(val),
-															)
-														}
-														options={[
-															{ value: "ALL", label: t("products.units") },
-															...fullProduct.units.map((u: any) => ({
-																value: String(u.unitId || u.id),
-																label:
-																	u.name || u.unitName || `Unit #${u.unitId}`,
-															})),
-														]}
-													/>
-												</div>
-											</div>
-										)}
-									</div>
-								</div>
-
-								<DataTable<any>
-									data={priceHistory || []}
-									columns={[
-										{
-											id: "reason",
-											header: t("products.reason"),
-											cell: ({ row }) => (
-												<div className="space-y-0.5">
-													<span className="font-bold text-slate-800 dark:text-slate-200 block text-xs">
-														{row.reason || "Price Change"}
-													</span>
-													<span className="text-[10px] text-slate-400 font-mono block">
-														{row.createdAt
-															? new Date(row.createdAt).toLocaleString()
-															: "—"}
-													</span>
-												</div>
-											),
-										},
-										{
-											id: "variantSku",
-											header: t("stocks.sku"),
-											cell: ({ row }) => (
-												<span className="font-mono font-medium text-slate-600 dark:text-slate-400 text-xs">
-													{row.variantSku || "Default Variant"}
-												</span>
-											),
-										},
-										{
-											id: "unitName",
-											header: t("products.unit"),
-											cell: ({ row }) => (
-												<Badge
-													variant="outline"
-													className="text-[10px] bg-slate-50 font-semibold dark:bg-slate-900"
-												>
-													{row.unitName || "Base Unit"}
-												</Badge>
-											),
-										},
-										{
-											id: "priceComparison",
-											header: t("products.priceChange"),
-											cell: ({ row }) => {
-												const before =
-													row.priceBefore !== undefined &&
-													row.priceBefore !== null
-														? Number(row.priceBefore)
-														: 0;
-												const after =
-													row.priceAfter !== undefined &&
-													row.priceAfter !== null
-														? Number(row.priceAfter)
-														: 0;
-												return (
-													<div className="flex items-center gap-2 text-xs">
-														<span className="text-slate-400 line-through">
-															${before.toFixed(2)}
-														</span>
-														<span className="text-slate-400">&rarr;</span>
-														<span className="font-extrabold text-emerald-600 dark:text-emerald-400">
-															${after.toFixed(2)}
-														</span>
-													</div>
-												);
-											},
-										},
-										{
-											id: "trend",
-											header: t("products.estGrossMargin"),
-											cell: ({ row }) => {
-												const before =
-													row.priceBefore !== undefined &&
-													row.priceBefore !== null
-														? Number(row.priceBefore)
-														: 0;
-												const after =
-													row.priceAfter !== undefined &&
-													row.priceAfter !== null
-														? Number(row.priceAfter)
-														: 0;
-												const diff = after - before;
-												const pct = before > 0 ? (diff / before) * 100 : 0;
-
-												if (diff > 0) {
-													return (
-														<Badge className="bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 text-[10px] font-bold gap-1">
-															<TrendingUp className="h-3 w-3 text-emerald-600" />{" "}
-															+${diff.toFixed(2)} (+{pct.toFixed(1)}%)
-														</Badge>
-													);
-												} else if (diff < 0) {
-													return (
-														<Badge className="bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-950/40 text-[10px] font-bold gap-1">
-															<TrendingDown className="h-3 w-3 text-rose-600" />{" "}
-															-${Math.abs(diff).toFixed(2)} ({pct.toFixed(1)}%)
-														</Badge>
-													);
-												} else {
-													return (
-														<Badge className="bg-sky-100 text-sky-700 border-sky-200 dark:bg-sky-950/40 text-[10px] font-bold gap-1">
-															<RefreshCw className="h-3 w-3 text-sky-600" />{" "}
-															Discount Shift ({row.discountBefore || 0}% &rarr;{" "}
-															{row.discountAfter || 0}%)
-														</Badge>
-													);
-												}
-											},
-										},
-										{
-											id: "changedBy",
-											header: t("products.changedBy"),
-											cell: ({ row }) => (
-												<div className="flex items-center gap-1.5 text-xs">
-													<User className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-													<span className="font-semibold text-slate-700 dark:text-slate-300">
-														{row.changedByUsername ||
-															(row.changedBy
-																? `User #${row.changedBy}`
-																: "System Admin")}
-													</span>
-												</div>
-											),
-										},
-									]}
-									title={t("products.priceHistoryModalTitle")}
-									searchPlaceholder={t("common.search")}
-									isLoading={isLoadingFullDetails}
-									pageSizeOptions={[5, 10, 20]}
+								<ProductPriceHistoryContent
+									isActive={Boolean(fullProduct?.id)}
+									productId={fullProduct?.id ?? null}
+									productName={fullProduct?.name}
+									productVariants={fullProduct?.variants || []}
+									productUnits={
+										productUnitsList.length > 0
+											? productUnitsList
+											: fullProduct?.units || []
+									}
+									defaultVariantId={selectedVariantIdForHistory}
 								/>
 							</ModernTabsContent>
 						</ModernTabs>

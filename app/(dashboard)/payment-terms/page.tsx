@@ -36,14 +36,25 @@ export default function PaymentTermsPage() {
 	const [viewingTerm, setViewingTerm] = useState<PaymentTerm | null>(null);
 	const [search, setSearch] = useState("");
 
-	// Fetch Payment Terms for active company
+	// Fetch Payment Terms for active company via POST /payment-terms/search (with GET fallback)
 	const {
 		data: terms = [],
 		isLoading,
 		refetch,
 	} = useQuery({
 		queryKey: ["payment-terms"],
-		queryFn: () => paymentTermsApi.list(),
+		queryFn: async () => {
+			try {
+				const paged = await paymentTermsApi.search({
+					page: 0,
+					size: 100,
+					sort: [{ field: "createdAt", direction: "DESC" }],
+				});
+				return paged.items || [];
+			} catch {
+				return paymentTermsApi.list();
+			}
+		},
 	});
 
 	// Delete mutation

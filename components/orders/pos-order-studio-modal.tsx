@@ -59,6 +59,7 @@ import {
 	Check,
 	Copy,
 	Clock,
+	AlertTriangle,
 } from "lucide-react";
 
 interface PosOrderStudioModalProps {
@@ -1628,6 +1629,17 @@ export function PosOrderStudioModal({
 						</Badge>
 					</div>
 				)}
+
+				{editingOrder &&
+					editingOrder.status === "POSTED" &&
+					(editingOrder.saleManagerApproved || editingOrder.stockkeeperApproved) && (
+						<div className="mb-2.5 px-3.5 py-2 rounded-xl bg-amber-50/90 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-900 flex items-center gap-2.5 shrink-0 shadow-2xs">
+							<AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+							<span className="text-[11px] font-medium text-amber-900 dark:text-amber-200">
+								This <strong>POSTED</strong> order has existing approvals. Changing line items, add-ons, or totals will automatically reset Sale Manager &amp; Stock Keeper approvals for re-verification.
+							</span>
+						</div>
+					)}
 
 				<div className="grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1 min-h-0">
 				{/* ========================================================================= */}

@@ -6,7 +6,7 @@ import { ordersApi } from "@/lib/api/endpoints";
 import { getErrorMessage } from "@/lib/api/client";
 import { usePermissions } from "@/hooks/use-permissions";
 import { toast } from "sonner";
-import { Order } from "@/lib/types";
+import { Order, normalizeOrderApprovalType } from "@/lib/types";
 import {
 	ModernModal,
 	ModernModalFooter,
@@ -21,12 +21,7 @@ interface OrderApprovalModalProps {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	onSuccess?: () => void;
-	initialApprovalType?:
-		| "AUTO"
-		| "SALE_MANAGER"
-		| "STOCKKEEPER"
-		| "SPECIAL"
-		| string;
+	initialApprovalType?: "AUTO" | "SALE" | "STOCK" | "SPECIAL" | string;
 }
 
 export function OrderApprovalModal({
@@ -40,10 +35,10 @@ export function OrderApprovalModal({
 	const { canApproveSale, canApproveSpecial } = usePermissions();
 
 	const defaultScope = React.useMemo(() => {
-		if (initialApprovalType && initialApprovalType !== "AUTO")
-			return initialApprovalType;
+		const normalized = normalizeOrderApprovalType(initialApprovalType);
+		if (normalized && normalized !== "AUTO") return normalized;
 		if (canApproveSpecial) return "AUTO";
-		if (canApproveSale) return "SALE_MANAGER";
+		if (canApproveSale) return "SALE";
 		return "AUTO";
 	}, [initialApprovalType, canApproveSpecial, canApproveSale]);
 
@@ -89,7 +84,7 @@ export function OrderApprovalModal({
 		if (e) e.preventDefault();
 		approveMutation.mutate({
 			id: order.id,
-			type: approvalType,
+			type: normalizeOrderApprovalType(approvalType),
 			reason: reason.trim() || undefined,
 		});
 	};

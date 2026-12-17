@@ -229,7 +229,36 @@ export function CompanyProvider({ children }: { children: React.ReactNode }) {
 			retry: false,
 		});
 
-	const selectedCompany = matchedFromList ?? fetchedSelectedCompany ?? null;
+	const selectedCompany = React.useMemo<Company | null>(() => {
+		if (matchedFromList) return matchedFromList;
+		if (fetchedSelectedCompany) return fetchedSelectedCompany;
+
+		const profileCompany = userProfile?.company;
+		if (
+			profileCompany &&
+			(!selectedCompanyId ||
+				String(profileCompany.id) === String(selectedCompanyId))
+		) {
+			return profileCompany as Company;
+		}
+		if (
+			!isSystemAdmin &&
+			userProfile?.companyName &&
+			selectedCompanyId
+		) {
+			return {
+				id: Number(selectedCompanyId),
+				name: userProfile.companyName,
+			} as Company;
+		}
+		return null;
+	}, [
+		matchedFromList,
+		fetchedSelectedCompany,
+		userProfile,
+		selectedCompanyId,
+		isSystemAdmin,
+	]);
 
 	// Auto-sync company ID based on user type
 	useEffect(() => {

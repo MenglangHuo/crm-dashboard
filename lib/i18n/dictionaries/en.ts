@@ -185,6 +185,7 @@ export const en = {
 		locations: "Locations",
 		apiMonitoring: "API Monitoring",
 		dataMigration: "Data Migration",
+		aiPolicies: "AI Policy Documents",
 		profileSettings: "Profile Settings",
 		signOut: "Sign Out",
 		stocks: "Stocks",

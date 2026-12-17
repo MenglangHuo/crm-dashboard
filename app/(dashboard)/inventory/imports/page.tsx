@@ -22,6 +22,7 @@ import {
 } from "@/components/ui-custom/modern-tabs";
 import { DynamicInventoryStudioModal } from "@/components/inventory/dynamic-inventory-studio-modal";
 import { ImportDetailsDrawer } from "@/components/inventory/import-details-drawer";
+import { ReceiveImportModal } from "@/components/inventory/receive-import-modal";
 import { SupplierReturnModal } from "@/components/inventory/supplier-return-modal";
 import { SupplierReturnDetailsDrawer } from "@/components/inventory/supplier-return-details-drawer";
 import { DynamicFilterModal } from "@/components/ui-custom/data-table/dynamic-filter-modal";
@@ -51,6 +52,7 @@ import {
 	ShieldCheck,
 	RotateCcw,
 	AlertTriangle,
+	PackageCheck,
 } from "lucide-react";
 
 export default function InventoryImportsPage() {
@@ -275,6 +277,8 @@ export default function InventoryImportsPage() {
 		null,
 	);
 	const [returningImport, setReturningImport] =
+		useState<InventoryImport | null>(null);
+	const [receivingImport, setReceivingImport] =
 		useState<InventoryImport | null>(null);
 
 	// Supplier Return Details Drawer
@@ -543,6 +547,15 @@ export default function InventoryImportsPage() {
 					`ref-menu-${item.id}`,
 					"Reference #",
 				);
+			},
+		},
+		{
+			id: "receive",
+			label: "Receive Goods",
+			icon: <PackageCheck className="h-3.5 w-3.5 text-emerald-600" />,
+			hidden: (item) => (item.status || "").toUpperCase() !== "DRAFT",
+			onClick: (item) => {
+				setReceivingImport(item);
 			},
 		},
 		{
@@ -1097,13 +1110,17 @@ export default function InventoryImportsPage() {
 			{/* ============================================================ */}
 			<DynamicInventoryStudioModal
 				open={isStudioOpen}
-				onOpenChange={setIsStudioOpen}
+				onOpenChange={(open) => {
+					setIsStudioOpen(open);
+					if (!open) setEditingImport(null);
+				}}
 				mode="IMPORT"
 				referencePrefix="IMP"
 				initialItems={editingImport?.items as any}
 				defaultSupplierId={editingImport?.supplierId}
 				defaultWarehouseId={editingImport?.warehouseId}
 				onSuccess={() => {
+					setEditingImport(null);
 					queryClient.invalidateQueries({ queryKey: ["inventory-imports"] });
 				}}
 			/>
@@ -1125,6 +1142,9 @@ export default function InventoryImportsPage() {
 				}}
 				onReturn={(item) => {
 					setReturningImport(item);
+				}}
+				onReceive={(item) => {
+					setReceivingImport(item);
 				}}
 			/>
 
@@ -1156,6 +1176,17 @@ export default function InventoryImportsPage() {
 				onSuccess={() => {
 					queryClient.invalidateQueries({ queryKey: ["inventory-imports"] });
 					queryClient.invalidateQueries({ queryKey: ["supplier-returns"] });
+				}}
+			/>
+
+			<ReceiveImportModal
+				importData={receivingImport}
+				open={Boolean(receivingImport)}
+				onClose={() => setReceivingImport(null)}
+				onSuccess={() => {
+					queryClient.invalidateQueries({ queryKey: ["inventory-imports"] });
+					queryClient.invalidateQueries({ queryKey: ["stocks"] });
+					queryClient.invalidateQueries({ queryKey: ["stocks-search-v1"] });
 				}}
 			/>
 		</div>

@@ -19,6 +19,7 @@ import { FloatingSaveBar } from "./floating-save-bar";
 import { getHumanLabel } from "./utils";
 import { toast } from "sonner";
 import { useTranslation } from "@/lib/i18n/context";
+import { useCompanyContext } from "@/components/providers/company-context";
 
 import {
 	SlidersHorizontal,
@@ -152,6 +153,7 @@ const getSectionIcon = (sectionName: string): React.ElementType => {
 
 export function SystemConfigurationsView() {
 	const { t } = useTranslation();
+	const { isSystemAdmin } = useCompanyContext();
 	const queryClient = useQueryClient();
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	const navTabsRef = useRef<HTMLDivElement>(null);
@@ -261,6 +263,7 @@ export function SystemConfigurationsView() {
 		queryKey: ["companies-list-for-config"],
 		queryFn: () =>
 			companiesApi.list({ limit: 50 }).catch(() => ({ items: [], total: 0 })),
+		enabled: isSystemAdmin,
 		staleTime: 60_000,
 	});
 
