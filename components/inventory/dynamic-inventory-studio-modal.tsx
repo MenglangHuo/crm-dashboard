@@ -3,6 +3,7 @@
 import React, { useState, useMemo, useRef, useEffect } from "react";
 import {
 	useQuery,
+	useQueries,
 	useInfiniteQuery,
 	useMutation,
 	useQueryClient,
@@ -97,6 +98,8 @@ export interface ManifestLineItem {
 	unitCost: number;
 	untiPrice: number; // Matches backend schema
 	unitPrice: number;
+	originalCatalogPrice?: number;
+	updateCatalogPrice?: boolean;
 	availableStock?: number;
 	reason?: string;
 	notes?: string;
@@ -215,6 +218,7 @@ export function DynamicInventoryStudioModal({
 
 	// Collapsible Header Details State
 	const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+	const [isDirectStock, setIsDirectStock] = useState<boolean>(true);
 
 	// Stock Adjustment Specific Master State
 	const [defaultItemAdjustmentType, setDefaultItemAdjustmentType] =
@@ -241,6 +245,9 @@ export function DynamicInventoryStudioModal({
 	const [configQuantity, setConfigQuantity] = useState<number>(1);
 	const [configUnitCost, setConfigUnitCost] = useState<number>(0);
 	const [configUntiPrice, setConfigUntiPrice] = useState<number>(0);
+	const [configOriginalPrice, setConfigOriginalPrice] = useState<number>(0);
+	const [configUpdateCatalogPrice, setConfigUpdateCatalogPrice] =
+		useState<boolean>(false);
 	const [configAdjustmentType, setConfigAdjustmentType] =
 		useState<"INCREASE" | "DECREASE">(defaultAdjustmentType);
 	const [configItemReason, setConfigItemReason] = useState<string>("");
@@ -483,6 +490,39 @@ export function DynamicInventoryStudioModal({
 		return configuringProduct;
 	}, [configuringProduct, fullConfiguringProduct]);
 
+	// Fetch per-variant unit prices for configurator variant cards and manifest unit switches
+	const allTrackedVariantIds = useMemo(() => {
+		const ids = new Set<string>();
+		(effectiveConfiguringProduct?.variants || []).forEach((v: any) => {
+			const vid = String(v.id || v.variantId || "");
+			if (vid) ids.add(vid);
+		});
+		manifestItems.forEach((it) => {
+			const vid = String(it.variantId || "");
+			if (vid) ids.add(vid);
+		});
+		return Array.from(ids);
+	}, [effectiveConfiguringProduct, manifestItems]);
+
+	const allConfigVariantUnitQueries = useQueries({
+		queries: allTrackedVariantIds.map((vid: string) => ({
+			queryKey: ["inventory-studio-variant-units", vid],
+			queryFn: () => productsApi.getVariantUnits(vid),
+			enabled: open && Boolean(vid),
+		})),
+	});
+
+	const variantUnitsById = useMemo(() => {
+		const map = new Map<string, VariantUnit[]>();
+		allTrackedVariantIds.forEach((vid: string, idx: number) => {
+			const data = allConfigVariantUnitQueries[idx]?.data;
+			if (Array.isArray(data)) {
+				map.set(vid, data);
+			}
+		});
+		return map;
+	}, [allTrackedVariantIds, allConfigVariantUnitQueries]);
+
 	// Effective units list for configuring product
 	const effectiveConfigUnits = useMemo(() => {
 		const targetProduct = effectiveConfiguringProduct || configuringProduct;
@@ -614,8 +654,28 @@ export function DynamicInventoryStudioModal({
 		unitIdStr: string | number,
 		unitsList: any[] = [],
 		varUnits: any[] = configVariantUnits || [],
-	): { unitCost: number; unitPrice: number } => {
-		if (!prod) return { unitCost: 0, unitPrice: 0 };
+	): { unitCost: number; unitPrice: number; basePrice: number } => {
+		if (!prod) return { unitCost: 0, unitPrice: 0, basePrice: 0 };
+
+		const pickPrice = (obj: any, prefer: "final" | "base"): number => {
+			if (!obj) return 0;
+			const raw =
+				prefer === "final"
+					? (obj.finalPrice ??
+						obj.sellPrice ??
+						obj.unitPrice ??
+						obj.price ??
+						obj.basePrice ??
+						obj.retailPrice)
+					: (obj.basePrice ??
+						obj.unitPrice ??
+						obj.price ??
+						obj.sellPrice ??
+						obj.finalPrice ??
+						obj.retailPrice);
+			const n = Number(raw);
+			return !isNaN(n) && n > 0 ? n : 0;
+		};
 
 		const variants = prod.variants || prod.productVariants || [];
 		const selectedVariant =
@@ -628,32 +688,11 @@ export function DynamicInventoryStudioModal({
 			variants.find((v: any) => v?.isDefault) ||
 			variants[0];
 
-		// 1. Get Variant Base Price (for 1 base unit of this specific variant)
-		let variantBasePrice = 0;
-		if (selectedVariant) {
-			const rawVPrice =
-				selectedVariant.finalPrice ??
-				selectedVariant.sellPrice ??
-				selectedVariant.price ??
-				selectedVariant.unitPrice ??
-				selectedVariant.basePrice ??
-				selectedVariant.retailPrice;
-			if (
-				rawVPrice !== undefined &&
-				rawVPrice !== null &&
-				!isNaN(Number(rawVPrice)) &&
-				Number(rawVPrice) > 0
-			) {
-				variantBasePrice = Number(rawVPrice);
-			}
-		}
-
-		// Fallback to product base price if variant price not set
-		if (variantBasePrice <= 0) {
-			const rawPPrice =
-				prod.sellPrice ?? prod.price ?? prod.finalPrice ?? prod.basePrice ?? 0;
-			variantBasePrice = Number(rawPPrice) || 0;
-		}
+		const getVariantBasePrice = (prefer: "final" | "base"): number => {
+			const fromVariant = pickPrice(selectedVariant, prefer);
+			if (fromVariant > 0) return fromVariant;
+			return pickPrice(prod, prefer);
+		};
 
 		// Find matching unit object (from product specific units or global units list)
 		const selectedUnitObj = unitsList.find(
@@ -683,12 +722,10 @@ export function DynamicInventoryStudioModal({
 				validFactor === 1,
 		);
 
-		let resolvedPrice = 0;
-
-		// Priority 1: Check if varUnits (from GET /products/variant/{variantId}/units API) has price
-		if (Array.isArray(varUnits) && varUnits.length > 0) {
-			const matched = varUnits.find((vu: any) => {
-				const uId = String(vu.unitId ?? vu.id ?? "");
+		const matchUnitEntry = (list: any[] | undefined): any => {
+			if (!Array.isArray(list) || list.length === 0) return undefined;
+			return list.find((u: any) => {
+				const uId = String(u.unitId ?? u.unit_id ?? u.id ?? "");
 				return (
 					uId === String(unitIdStr) ||
 					(selectedUnitObj &&
@@ -696,59 +733,11 @@ export function DynamicInventoryStudioModal({
 							uId === String(selectedUnitObj.id)))
 				);
 			});
-			if (matched) {
-				const p = Number(
-					matched.finalPrice ??
-						matched.basePrice ??
-						matched.sellPrice ??
-						matched.unitPrice ??
-						matched.price,
-				);
-				if (!isNaN(p) && p > 0) {
-					resolvedPrice = p;
-				}
-			}
-		}
+		};
 
-		// Priority 2: Check if the variant itself has explicit unitPrices/units for this unit
-		if (resolvedPrice <= 0 && selectedVariant) {
-			const vUnitPrices =
-				selectedVariant.units ||
-				selectedVariant.unitPrices ||
-				selectedVariant.unit_prices ||
-				[];
-			if (Array.isArray(vUnitPrices) && vUnitPrices.length > 0) {
-				const vUp = vUnitPrices.find((up: any) => {
-					const uId = String(up.unitId ?? up.unit_id ?? up.id ?? "");
-					return (
-						uId === String(unitIdStr) ||
-						(selectedUnitObj &&
-							(uId === String(selectedUnitObj.unitId) ||
-								uId === String(selectedUnitObj.id)))
-					);
-				});
-				if (vUp) {
-					const p = Number(
-						vUp.finalPrice ??
-							vUp.sellPrice ??
-							vUp.unitPrice ??
-							vUp.price ??
-							vUp.retailPrice,
-					);
-					if (!isNaN(p) && p > 0) {
-						resolvedPrice = p;
-					}
-				}
-			}
-		}
-
-		// Priority 3: Check if selectedUnitObj has variantPrices for this specific variant
-		if (
-			resolvedPrice <= 0 &&
-			selectedUnitObj?.variantPrices &&
-			Array.isArray(selectedUnitObj.variantPrices)
-		) {
-			const vp = selectedUnitObj.variantPrices.find((vPriceObj: any) => {
+		const matchVariantPriceEntry = (): any => {
+			if (!Array.isArray(selectedUnitObj?.variantPrices)) return undefined;
+			return selectedUnitObj.variantPrices.find((vPriceObj: any) => {
 				const vId = String(
 					vPriceObj.variantId ?? vPriceObj.variant_id ?? vPriceObj.id ?? "",
 				);
@@ -759,51 +748,44 @@ export function DynamicInventoryStudioModal({
 							vId === String(selectedVariant.variantId)))
 				);
 			});
-			if (vp) {
-				const p = Number(
-					vp.finalPrice ??
-						vp.unitPrice ??
-						vp.sellPrice ??
-						vp.price ??
-						vp.retailPrice,
-				);
-				if (!isNaN(p) && p > 0) {
-					resolvedPrice = p;
-				}
-			}
-		}
+		};
 
-		// Priority 4: If Base Unit (or 1x multiplier), use variant's base price
-		if (resolvedPrice <= 0) {
-			if (isExplicitBaseUnit) {
-				resolvedPrice = variantBasePrice;
-			} else {
-				// Priority 5: Non-base packaging unit (e.g. Box of 10, Carton of 24)
-				if (variantBasePrice > 0 && validFactor > 1) {
-					resolvedPrice = variantBasePrice * validFactor;
+		const resolveForMode = (prefer: "final" | "base"): number => {
+			const variantBasePrice = getVariantBasePrice(prefer);
+			// Priority 1: Per-variant unit price from GET /products/variant/{id}/units
+			let resolved = pickPrice(matchUnitEntry(varUnits), prefer);
+			// Priority 2: Embedded variant unitPrices
+			if (resolved <= 0 && selectedVariant) {
+				const vUnitPrices =
+					selectedVariant.units ||
+					selectedVariant.unitPrices ||
+					selectedVariant.unit_prices;
+				resolved = pickPrice(matchUnitEntry(vUnitPrices), prefer);
+			}
+			// Priority 3: Unit-level variantPrices array
+			if (resolved <= 0) {
+				resolved = pickPrice(matchVariantPriceEntry(), prefer);
+			}
+			// Priority 4/5: Base unit vs scaled/unit-level price
+			if (resolved <= 0) {
+				if (isExplicitBaseUnit) {
+					resolved = variantBasePrice;
 				} else {
-					const directUnitPrice = Number(
-						selectedUnitObj?.finalPrice ??
-							selectedUnitObj?.sellPrice ??
-							selectedUnitObj?.unitPrice ??
-							selectedUnitObj?.price ??
-							0,
-					);
-					if (!isNaN(directUnitPrice) && directUnitPrice > 0) {
-						resolvedPrice = directUnitPrice;
-					} else {
-						resolvedPrice = variantBasePrice * validFactor;
-					}
+					const directUnitPrice = pickPrice(selectedUnitObj, prefer);
+					resolved =
+						directUnitPrice > 0
+							? directUnitPrice
+							: variantBasePrice * validFactor;
 				}
 			}
-		}
+			return resolved > 0 ? resolved : variantBasePrice;
+		};
 
-		// Final sanity check
-		if (resolvedPrice <= 0) {
-			resolvedPrice = variantBasePrice > 0 ? variantBasePrice : 0;
-		}
-
-		return { unitCost: 0, unitPrice: resolvedPrice };
+		return {
+			unitCost: 0,
+			unitPrice: resolveForMode("final"),
+			basePrice: resolveForMode("base"),
+		};
 	};
 
 	// Real-time synchronization of cost (set to 0) & retail price when variant or unit changes in configurator modal
@@ -835,6 +817,8 @@ export function DynamicInventoryStudioModal({
 			);
 			setConfigUnitCost(0);
 			setConfigUntiPrice(unitPrice);
+			setConfigOriginalPrice(unitPrice);
+			setConfigUpdateCatalogPrice(false);
 		}
 	}, [
 		effectiveConfiguringProduct,
@@ -1091,6 +1075,8 @@ export function DynamicInventoryStudioModal({
 				unitCost: initialCost,
 				untiPrice: initialPrice,
 				unitPrice: initialPrice,
+				originalCatalogPrice: initialPrice,
+				updateCatalogPrice: false,
 				availableStock: stock,
 				AdjustmentType: itemAdjType,
 				adjustmentType: itemAdjType,
@@ -1115,6 +1101,8 @@ export function DynamicInventoryStudioModal({
 			setConfigQuantity(1);
 			setConfigUnitCost(0);
 			setConfigUntiPrice(initialPrice);
+			setConfigOriginalPrice(initialPrice);
+			setConfigUpdateCatalogPrice(false);
 			setConfigAdjustmentType(itemAdjType);
 			setConfigItemReason(
 				mode === "ADJUSTMENT"
@@ -1161,6 +1149,8 @@ export function DynamicInventoryStudioModal({
 			unitCost: configUnitCost,
 			untiPrice: configUntiPrice,
 			unitPrice: configUntiPrice,
+			originalCatalogPrice: configOriginalPrice,
+			updateCatalogPrice: configUpdateCatalogPrice,
 			availableStock: Number(
 				selectedVariant?.stockQty ?? targetProduct.stockQty ?? 0,
 			),
@@ -1207,6 +1197,9 @@ export function DynamicInventoryStudioModal({
 					unitCost: itemToAdd.unitCost || updated[existingIdx].unitCost,
 					untiPrice: itemToAdd.untiPrice || updated[existingIdx].untiPrice,
 					unitPrice: itemToAdd.unitPrice || updated[existingIdx].unitPrice,
+					updateCatalogPrice:
+						Boolean(itemToAdd.updateCatalogPrice) ||
+						Boolean(updated[existingIdx].updateCatalogPrice),
 				};
 				return updated;
 			}
@@ -1270,6 +1263,7 @@ export function DynamicInventoryStudioModal({
 						String(item.variantId),
 						String(value),
 						prodUnits,
+						variantUnitsById.get(String(item.variantId)) || [],
 					);
 
 					return {
@@ -1282,6 +1276,8 @@ export function DynamicInventoryStudioModal({
 						unitCost: unitCost,
 						untiPrice: unitPrice,
 						unitPrice: unitPrice,
+						originalCatalogPrice: unitPrice,
+						updateCatalogPrice: false,
 					};
 				}
 
@@ -1297,7 +1293,16 @@ export function DynamicInventoryStudioModal({
 
 				if (field === "untiPrice" || field === "unitPrice") {
 					const price = Math.max(0, Number(value) || 0);
-					return { ...item, untiPrice: price, unitPrice: price };
+					const changed =
+						item.originalCatalogPrice !== undefined
+							? Math.abs(price - item.originalCatalogPrice) > 0.001
+							: true;
+					return {
+						...item,
+						untiPrice: price,
+						unitPrice: price,
+						updateCatalogPrice: changed,
+					};
 				}
 
 				return { ...item, [field]: value };
@@ -1490,13 +1495,19 @@ export function DynamicInventoryStudioModal({
 				note: (generalNote || "Bulk shipment from primary supplier").trim(),
 				importDate: formattedImportDate,
 				warehouseId: warehouseId ? Number(warehouseId) : undefined,
+				isDirectStock,
 				items: manifestItems.map((it) => ({
 					variantId: Number(it.variantId || it.productId),
 					unitId: Number(it.unitId) || 1,
 					quantity: Number(it.quantity || 1),
 					unitCost: Number(it.unitCost || 0),
-					untiPrice: Number(it.untiPrice ?? it.unitPrice ?? 0),
-					unitPrice: Number(it.unitPrice ?? it.untiPrice ?? 0),
+					updateCatalogPrice: Boolean(it.updateCatalogPrice),
+					...(it.updateCatalogPrice
+						? {
+								untiPrice: Number(it.untiPrice ?? it.unitPrice ?? 0),
+								unitPrice: Number(it.unitPrice ?? it.untiPrice ?? 0),
+							}
+						: {}),
 				})),
 			};
 
@@ -1512,14 +1523,20 @@ export function DynamicInventoryStudioModal({
 				toast.success(
 					`Stock audit adjustment (${sign}${adjustmentStats.netUnits} net units across ${manifestItems.length} items) submitted successfully!`,
 				);
+			} else if (isDirectStock) {
+				toast.success(`Stock Import #${referenceNo} registered directly into stock!`);
 			} else {
-				toast.success(`Stock Import #${referenceNo} registered successfully!`);
+				toast.success(`Draft Import #${referenceNo} saved. Receive goods when shipment arrives.`);
 			}
 			queryClient.invalidateQueries({ queryKey: ["inventory-imports"] });
 			queryClient.invalidateQueries({ queryKey: ["stocks"] });
 			queryClient.invalidateQueries({ queryKey: ["stocks-search"] });
 			queryClient.invalidateQueries({ queryKey: ["stocks-search-v1"] });
 			queryClient.invalidateQueries({ queryKey: ["stock-movements"] });
+			setManifestItems([]);
+			setGeneralNote("");
+			setAdjustNotes(defaultNotes);
+			setReferenceNo(generateReferenceNumber(referencePrefix));
 			onOpenChange(false);
 			if (onSuccess) onSuccess(res);
 		},
@@ -1680,7 +1697,9 @@ export function DynamicInventoryStudioModal({
 						>
 							{mode === "ADJUSTMENT"
 								? `${t("stocks.applyAdjustment")} (${manifestItems.length} items • ${adjustmentStats.increaseUnits > 0 ? `+${adjustmentStats.increaseUnits}` : ""}${adjustmentStats.increaseUnits > 0 && adjustmentStats.decreaseUnits > 0 ? " / " : ""}${adjustmentStats.decreaseUnits > 0 ? `-${adjustmentStats.decreaseUnits}` : ""}${adjustmentStats.increaseUnits === 0 && adjustmentStats.decreaseUnits === 0 ? "0" : ""} ${t("stocks.units")})`
-								: t("stocks.completeImport")}
+								: isDirectStock
+									? t("stocks.completeImport")
+									: "Save Draft Import"}
 						</ModernModalSubmitButton>
 					</div>
 				</div>
@@ -2317,6 +2336,39 @@ export function DynamicInventoryStudioModal({
 											<ChevronDown className="h-3 w-3" />
 										)}
 									</button>
+
+									{/* Always-visible Direct vs Draft Toggle */}
+									<div
+										className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-0.5 border border-slate-200/80 dark:border-slate-700 shrink-0"
+										title={
+											isDirectStock
+												? "Direct: Immediately increments warehouse stock on submit"
+												: "Draft: Saves as DRAFT until goods are received"
+										}
+									>
+										<button
+											type="button"
+											onClick={() => setIsDirectStock(true)}
+											className={`px-2.5 py-1.5 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+												isDirectStock
+													? "bg-purple-600 text-white shadow-2xs"
+													: "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+											}`}
+										>
+											Direct
+										</button>
+										<button
+											type="button"
+											onClick={() => setIsDirectStock(false)}
+											className={`px-2.5 py-1.5 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+												!isDirectStock
+													? "bg-amber-600 text-white shadow-2xs"
+													: "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+											}`}
+										>
+											Draft
+										</button>
+									</div>
 
 									{/* Quick Add Supplier Button */}
 									<button
@@ -2987,11 +3039,37 @@ export function DynamicInventoryStudioModal({
 														</div>
 													</div>
 
-													{/* Target Retail Price */}
+													{/* Unit / Base Price (Auto-detects edits for catalog override) */}
 													<div className="space-y-1">
-														<label className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
-															{t("stocks.retailPrice")}
-														</label>
+														<div className="flex items-center justify-between gap-1">
+															<label className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+																{t("stocks.retailPrice")}
+															</label>
+															{item.updateCatalogPrice && (
+																<button
+																	type="button"
+																	onClick={() => {
+																		if (item.originalCatalogPrice === undefined) return;
+																		setManifestItems((prev) =>
+																			prev.map((it) =>
+																				it.id === item.id
+																					? {
+																							...it,
+																							untiPrice: item.originalCatalogPrice!,
+																							unitPrice: item.originalCatalogPrice!,
+																							updateCatalogPrice: false,
+																						}
+																					: it,
+																			),
+																		);
+																	}}
+																	className="text-[9px] font-semibold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+																	title="Revert to original catalog selling price"
+																>
+																	Modified • Reset
+																</button>
+															)}
+														</div>
 														<div className="relative">
 															<span className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 text-xs">
 																$
@@ -3008,9 +3086,18 @@ export function DynamicInventoryStudioModal({
 																		e.target.value,
 																	)
 																}
-																className="w-full h-8 pl-5 pr-2 rounded-lg bg-emerald-50/40 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs font-mono font-bold text-slate-900 dark:text-slate-100 focus:outline-none"
+																className={`w-full h-8 pl-5 pr-2 rounded-lg border text-xs font-mono font-bold text-slate-900 dark:text-slate-100 focus:outline-none ${
+																	item.updateCatalogPrice
+																		? "bg-amber-50/60 dark:bg-amber-950/30 border-amber-300 dark:border-amber-700"
+																		: "bg-emerald-50/40 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800"
+																}`}
 															/>
 														</div>
+														{item.updateCatalogPrice && (
+															<p className="text-[9px] text-amber-700 dark:text-amber-400 leading-tight">
+																Updates catalog price &amp; resets unit discount
+															</p>
+														)}
 													</div>
 												</div>
 											)}
@@ -3172,7 +3259,7 @@ export function DynamicInventoryStudioModal({
 					title={`${t("stocks.configure")}: ${(effectiveConfiguringProduct || configuringProduct).name}`}
 					subtitle={t("products.subtitle")}
 					icon={<SlidersHorizontal className="h-5 w-5 text-primary" />}
-					size="md"
+					size="lg"
 					footer={
 						<ModernModalFooter>
 							<ModernModalCancelButton
@@ -3200,14 +3287,19 @@ export function DynamicInventoryStudioModal({
 										.variants || []
 								).map((v: any) => {
 									const isSelected = String(v.id) === String(configVariantId);
-									const vPrice = Number(
-										v.sellPrice ??
-											v.price ??
-											v.finalPrice ??
-											v.unitPrice ??
-											v.retailPrice ??
-											0,
-									);
+									const targetProd =
+										effectiveConfiguringProduct || configuringProduct;
+									const cardVarUnits =
+										variantUnitsById.get(String(v.id)) ||
+										(isSelected ? configVariantUnits : []) ||
+										[];
+									const vPrice = calculateResolvedPriceAndCost(
+										targetProd,
+										String(v.id),
+										String(configUnitId),
+										effectiveConfigUnits,
+										cardVarUnits,
+									).basePrice;
 									return (
 										<button
 											type="button"
@@ -3227,16 +3319,15 @@ export function DynamicInventoryStudioModal({
 													<CheckCircle2 className="h-3.5 w-3.5 text-primary shrink-0" />
 												)}
 											</div>
-											<div className="flex items-center justify-between mt-1 text-[11px] text-muted-foreground font-mono">
-												<span className="truncate">{v.sku || "No SKU"}</span>
-												<div className="flex items-center gap-1.5 shrink-0">
-													{vPrice > 0 && (
-														<span className="font-bold text-emerald-600 dark:text-emerald-400">
-															${vPrice.toFixed(2)}
-														</span>
-													)}
-													<span>• Stock: {v.stockQty ?? 0}</span>
-												</div>
+											<div className="flex items-center justify-between mt-1.5 text-xs text-muted-foreground font-mono">
+												{vPrice > 0 ? (
+													<span className="font-bold text-emerald-600 dark:text-emerald-400">
+														${vPrice.toFixed(2)}
+													</span>
+												) : (
+													<span className="text-slate-400">—</span>
+												)}
+												<span>Stock: {v.stockQty ?? 0}</span>
 											</div>
 										</button>
 									);
@@ -3310,7 +3401,7 @@ export function DynamicInventoryStudioModal({
 											label: `${uName}${factorLabel}`,
 										};
 									})}
-									className="rounded-xl text-xs"
+									className="h-11 rounded-xl text-xs"
 								/>
 							</div>
 
@@ -3320,7 +3411,7 @@ export function DynamicInventoryStudioModal({
 										? t("stocks.adjustmentQty")
 										: t("stocks.quantity")}
 								</label>
-								<div className="flex items-center h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 overflow-hidden">
+								<div className="flex items-center h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 overflow-hidden">
 									<button
 										type="button"
 										onClick={() => setConfigQuantity((q) => Math.max(1, q - 1))}
@@ -3414,28 +3505,79 @@ export function DynamicInventoryStudioModal({
 							</div>
 						) : (
 							<div className="grid grid-cols-2 gap-3 pt-1">
-								<ModernInput
-									label={`${t("stocks.unitCost")} ($)`}
-									type="number"
-									step="any"
-									value={configUnitCost}
-									onChange={(e) =>
-										setConfigUnitCost(Number(e.target.value) || 0)
-									}
-									placeholder="0"
-									className="text-xs font-mono font-bold"
-								/>
-								<ModernInput
-									label={t("stocks.retailPrice")}
-									type="number"
-									step="any"
-									value={configUntiPrice}
-									onChange={(e) =>
-										setConfigUntiPrice(Number(e.target.value) || 0)
-									}
-									placeholder="2200"
-									className="text-xs font-mono font-bold"
-								/>
+								<div className="space-y-1.5">
+									<label className="text-xs font-bold text-slate-900 dark:text-slate-100 block">
+										{t("stocks.unitCost")} ($)
+									</label>
+									<div className="relative">
+										<span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs">
+											$
+										</span>
+										<input
+											type="number"
+											step="any"
+											min="0"
+											value={configUnitCost}
+											onChange={(e) =>
+												setConfigUnitCost(Number(e.target.value) || 0)
+											}
+											placeholder="0"
+											className="w-full h-11 pl-6 pr-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 text-xs font-mono font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+										/>
+									</div>
+								</div>
+								<div className="space-y-1.5">
+									<div className="flex items-center justify-between gap-1">
+										<label className="text-xs font-bold text-slate-900 dark:text-slate-100">
+											{t("stocks.retailPrice")}
+										</label>
+										{configUpdateCatalogPrice && (
+											<button
+												type="button"
+												onClick={() => {
+													setConfigUntiPrice(configOriginalPrice);
+													setConfigUpdateCatalogPrice(false);
+												}}
+												className="text-[10px] font-semibold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+												title="Revert to original catalog selling price"
+											>
+												Modified • Reset
+											</button>
+										)}
+									</div>
+									<div className="relative">
+										<span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs">
+											$
+										</span>
+										<input
+											type="number"
+											step="any"
+											min="0"
+											value={configUntiPrice}
+											onChange={(e) => {
+												const nextPrice = Math.max(
+													0,
+													Number(e.target.value) || 0,
+												);
+												setConfigUntiPrice(nextPrice);
+												setConfigUpdateCatalogPrice(
+													Math.abs(nextPrice - configOriginalPrice) > 0.001,
+												);
+											}}
+											placeholder="0.00"
+											className={`w-full h-11 pl-6 pr-3 rounded-xl border text-xs font-mono font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-primary/20 ${
+												configUpdateCatalogPrice
+													? "bg-amber-50/60 dark:bg-amber-950/30 border-amber-300 dark:border-amber-700 focus:border-amber-500"
+													: "bg-slate-50/80 dark:bg-slate-900/80 border-slate-200/80 dark:border-slate-800 focus:border-primary"
+											}`}
+										/>
+									</div>
+									{configUpdateCatalogPrice && (
+										<p className="text-[10px] text-amber-700 dark:text-amber-400 leading-tight">
+											Updates catalog price &amp; resets unit discount
+										</p>
+									)}
+								</div>
 							</div>
 						)}
 					</div>

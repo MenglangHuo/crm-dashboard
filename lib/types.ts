@@ -440,6 +440,8 @@ export interface DashboardTopProductItem {
 	sku: string;
 	totalRevenue: number;
 	totalQuantity: number;
+	revenueBasis?: string;
+	quantityBasis?: string;
 }
 
 export interface DashboardReportData {
@@ -1090,6 +1092,7 @@ export interface CreateInventoryImportItemRequest {
 	unitCost: number;
 	untiPrice?: number;
 	unitPrice?: number;
+	updateCatalogPrice?: boolean;
 }
 
 export interface CreateInventoryImportRequest {
@@ -1099,6 +1102,22 @@ export interface CreateInventoryImportRequest {
 	importDate: string;
 	items: CreateInventoryImportItemRequest[];
 	warehouseId?: number | string;
+	isDirectStock?: boolean;
+}
+
+export interface ReceiveImportItemInput {
+	importItemId: number | string;
+	variantSku?: string;
+	receivedQuantity: number;
+	damagedQuantity?: number;
+	notes?: string;
+}
+
+export interface ReceiveImportRequest {
+	warehouseId?: number | string;
+	receivedDate?: string;
+	notes?: string;
+	items: ReceiveImportItemInput[];
 }
 
 export interface SupplierReturnItemInput {
@@ -2458,6 +2477,7 @@ export interface VariantUnit {
 
 export interface VariantUnitPriceInput {
 	variantId: number | string;
+	basePrice?: number;
 	unitPrice: number;
 	discount?: number;
 	discountType?: DiscountType;
@@ -2468,6 +2488,7 @@ export interface ProductUnitItemInput {
 	unitId: number | string;
 	baseUnitId?: number | string | null;
 	baseQuantity?: number;
+	basePrice?: number | null;
 	unitPrice?: number | null;
 	discount?: number | null;
 	discountType?: DiscountType;
@@ -2482,6 +2503,17 @@ export interface ProductUnitItemInput {
 export interface ProductAddUnitsInput {
 	isSamePrice: boolean;
 	units: ProductUnitItemInput[];
+}
+
+const ORDER_APPROVAL_TYPE_ALIASES: Record<string, string> = {
+	SALE_MANAGER: "SALE",
+	STOCKKEEPER: "STOCK",
+};
+
+/** Normalizes legacy/role-style approval scopes to backend ApprovalMode values. */
+export function normalizeOrderApprovalType(raw?: string): string {
+	const key = String(raw || "AUTO").trim().toUpperCase();
+	return ORDER_APPROVAL_TYPE_ALIASES[key] || key || "AUTO";
 }
 
 // ------------------------------------------------------------
@@ -2714,6 +2746,28 @@ export interface StockAdjustmentPayload {
 	notes?: string;
 	items: StockAdjustmentItemInput[];
 	adjustmentType?: "INCREASE" | "DECREASE";
+}
+
+export interface StockTransferPayload {
+	variantId: number | string;
+	unitId: number | string;
+	fromWarehouseId: number | string;
+	toWarehouseId: number | string;
+	quantity: number;
+	reason: string;
+	notes?: string;
+}
+
+export interface StockTakeItemInput {
+	variantId: number | string;
+	unitId: number | string;
+	countedQuantity: number;
+	notes?: string;
+}
+
+export interface StockTakePayload {
+	warehouseId: number | string;
+	items: StockTakeItemInput[];
 }
 
 export interface StockMovementVariantItem {

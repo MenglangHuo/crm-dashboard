@@ -113,6 +113,7 @@ function DevApiBadge() {
 		!env.apiBackendUrl ||
 		env.apiBackendUrl.includes("localhost") ||
 		env.apiBackendUrl.includes("127.0.0.1");
+	const isProdEndpoint = env.appEnv === "production" || !isLocal;
 
 	const handleCopy = (e: React.MouseEvent) => {
 		e.stopPropagation();
@@ -126,22 +127,19 @@ function DevApiBadge() {
 		<button
 			type="button"
 			onClick={handleCopy}
-			className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase tracking-wider border shadow-2xs max-w-[340px] truncate cursor-pointer transition-all hover:scale-[1.02] active:scale-[0.98] select-none ${
-				isLocal
-					? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/20"
-					: "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30 hover:bg-rose-500/20"
+			className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold tracking-wide border shadow-2xs shrink-0 cursor-pointer transition-all hover:scale-[1.02] active:scale-[0.98] select-none ${
+				isProdEndpoint
+					? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30 hover:bg-rose-500/20"
+					: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 hover:bg-amber-500/20"
 			}`}
-			title={`Development Mode • Backend API: ${rawUrl}\nClick to copy URL`}
+			title={`Mode: ${isProdEndpoint ? "Prod" : "Dev"} (${rawUrl})\nClick to copy endpoint`}
 		>
 			<span
 				className={`size-1.5 rounded-full animate-pulse shrink-0 ${
-					isLocal ? "bg-amber-500" : "bg-rose-500"
+					isProdEndpoint ? "bg-rose-500" : "bg-amber-500"
 				}`}
 			/>
-			<span className="shrink-0 font-extrabold">
-				{isLocal ? "DEV •" : "DEV (REMOTE) •"}
-			</span>
-			<span className="truncate lowercase font-normal">{rawUrl}</span>
+			<span>{isProdEndpoint ? "Prod" : "Dev"}</span>
 		</button>
 	);
 }

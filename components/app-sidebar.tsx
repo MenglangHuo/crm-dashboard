@@ -434,6 +434,11 @@ export function AppSidebar() {
 				url: "/super-admin/migrations",
 				icon: ArrowLeftRight,
 			},
+			{
+				title: t("sidebar.aiPolicies", "AI Policy Documents"),
+				url: "/super-admin/ai-policies",
+				icon: FileText,
+			},
 		],
 	};
 

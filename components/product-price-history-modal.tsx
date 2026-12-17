@@ -37,9 +37,8 @@ import {
 // Dynamically import ApexCharts with SSR disabled for Next.js
 const Chart = dynamic(() => import("react-apexcharts"), { ssr: false });
 
-interface ProductPriceHistoryModalProps {
-	isOpen: boolean;
-	onClose: () => void;
+export interface ProductPriceHistoryContentProps {
+	isActive?: boolean;
 	productId: number | string | null;
 	productName?: string;
 	productVariants?: any[];
@@ -47,15 +46,18 @@ interface ProductPriceHistoryModalProps {
 	defaultVariantId?: string | number | null;
 }
 
-export function ProductPriceHistoryModal({
-	isOpen,
-	onClose,
+interface ProductPriceHistoryModalProps extends ProductPriceHistoryContentProps {
+	isOpen: boolean;
+	onClose: () => void;
+}
+
+export function ProductPriceHistoryContent({
+	isActive = true,
 	productId,
-	productName,
 	productVariants = [],
 	productUnits = [],
 	defaultVariantId,
-}: ProductPriceHistoryModalProps) {
+}: ProductPriceHistoryContentProps) {
 	const { t } = useTranslation();
 	const { resolvedTheme } = useTheme();
 	const isDark = resolvedTheme === "dark";
@@ -68,11 +70,11 @@ export function ProductPriceHistoryModal({
 
 	// Reset or sync state when opening or when defaultVariantId changes
 	useEffect(() => {
-		if (isOpen) {
+		if (isActive) {
 			setSelectedVariantId(defaultVariantId ? String(defaultVariantId) : "ALL");
 			setSelectedUnitId("ALL");
 		}
-	}, [defaultVariantId, isOpen]);
+	}, [defaultVariantId, isActive]);
 
 	// Fetch all price history records for this product (for Timeline & KPI cards)
 	const {
@@ -90,7 +92,7 @@ export function ProductPriceHistoryModal({
 			}
 			return [];
 		},
-		enabled: (Boolean(productId) || Boolean(defaultVariantId)) && isOpen,
+		enabled: (Boolean(productId) || Boolean(defaultVariantId)) && isActive,
 	});
 
 	// Normalize history list
@@ -299,7 +301,7 @@ export function ProductPriceHistoryModal({
 			return results;
 		},
 		enabled:
-			isOpen &&
+			isActive &&
 			viewMode === "matrix" &&
 			Boolean(activeVariantId) &&
 			targetUnitsForVariant.length > 0,
@@ -669,28 +671,7 @@ export function ProductPriceHistoryModal({
 	};
 
 	return (
-		<ModernModal
-			isOpen={isOpen}
-			onClose={onClose}
-			title={
-				<div className="flex items-center gap-3">
-					<div className="p-2.5 rounded-xl bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400">
-						<History className="h-5 w-5" />
-					</div>
-					<div>
-						<h3 className="font-bold text-lg text-slate-900 dark:text-white">
-							{productName ? `${productName} — ` : ""}
-							{t("products.priceHistoryModalTitle")}
-						</h3>
-						<p className="text-xs text-slate-500 dark:text-slate-400">
-							{t("products.priceHistoryModalSubtitle")}
-						</p>
-					</div>
-				</div>
-			}
-			className="max-w-5xl"
-		>
-			<div className="space-y-5">
+		<div className="space-y-5">
 				{/* TOP SUMMARY KPI BANNER */}
 				<div className="grid grid-cols-2 md:grid-cols-4 gap-3">
 					<div className="bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs">
@@ -1109,7 +1090,51 @@ export function ProductPriceHistoryModal({
 						)}
 					</div>
 				)}
-			</div>
+		</div>
+	);
+}
+
+export function ProductPriceHistoryModal({
+	isOpen,
+	onClose,
+	productId,
+	productName,
+	productVariants = [],
+	productUnits = [],
+	defaultVariantId,
+}: ProductPriceHistoryModalProps) {
+	const { t } = useTranslation();
+
+	return (
+		<ModernModal
+			isOpen={isOpen}
+			onClose={onClose}
+			title={
+				<div className="flex items-center gap-3">
+					<div className="p-2.5 rounded-xl bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400">
+						<History className="h-5 w-5" />
+					</div>
+					<div>
+						<h3 className="font-bold text-lg text-slate-900 dark:text-white">
+							{productName ? `${productName} — ` : ""}
+							{t("products.priceHistoryModalTitle")}
+						</h3>
+						<p className="text-xs text-slate-500 dark:text-slate-400">
+							{t("products.priceHistoryModalSubtitle")}
+						</p>
+					</div>
+				</div>
+			}
+			className="max-w-5xl"
+		>
+			<ProductPriceHistoryContent
+				isActive={isOpen}
+				productId={productId}
+				productName={productName}
+				productVariants={productVariants}
+				productUnits={productUnits}
+				defaultVariantId={defaultVariantId}
+			/>
 
 			<ModernModalFooter>
 				<ModernModalCancelButton onClick={onClose} />

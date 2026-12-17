@@ -187,6 +187,7 @@ export const km: Dictionary = {
 		locations: "ទីតាំងរដ្ឋបាល",
 		apiMonitoring: "ការតាមដាន API",
 		dataMigration: "ការផ្ទេរទិន្នន័យ",
+		aiPolicies: "ឯកសារគោលការណ៍ AI",
 		profileSettings: "ការកំណត់ប្រវត្តិរូប",
 		signOut: "ចាកចេញ",
 		stocks: "ស្តុកទំនិញ",

@@ -83,8 +83,11 @@ export function MapProductUnitModal({
 	// 3. Multiplier Quantity (baseQuantity)
 	const [baseQuantity, setBaseQuantity] = useState<string>("1");
 
-	// 4. Mapped Unit Price ($)
+	// 4. Mapped Unit Price ($) and optional stored original price (Edit mode)
 	const [unitPrice, setUnitPrice] = useState<string>("0");
+	const [storedMainOriginalPrice, setStoredMainOriginalPrice] = useState<
+		string | null
+	>(null);
 
 	// 5. Discount ($ or %)
 	const [discount, setDiscount] = useState<string>("0");
@@ -101,7 +104,12 @@ export function MapProductUnitModal({
 	const [variantPrices, setVariantPrices] = useState<
 		Record<
 			string | number,
-			{ unitPrice: string; discount: string; discountType: DiscountType }
+			{
+				unitPrice: string;
+				discount: string;
+				discountType: DiscountType;
+				originalPrice?: string;
+			}
 		>
 	>({});
 
@@ -284,27 +292,144 @@ export function MapProductUnitModal({
 					? "1"
 					: String(initialUnit.baseQuantity || initialUnit.conversionFactor || 1),
 			);
-			const initSellingPrice = parseFloat(
-				String(
-					initialUnit.finalPrice ??
-						initialUnit.unitPrice ??
-						initialUnit.price ??
-						initialUnit.sellPrice ??
-						0,
-				),
-			) || 0;
-			const initDiscount = parseFloat(
-				String(
-					initialUnit.discount !== undefined && initialUnit.discount !== null
-						? initialUnit.discount
-						: "0",
-				),
-			) || 0;
-			const initDiscountType = normalizeDiscountType(initialUnit.discountType);
+			const resolvedMainBaseObj = bId
+				? existingProductUnits.find(
+						(u: any) => String(u.unitId || u.id) === String(bId),
+					) || primaryBaseUnit
+				: primaryBaseUnit;
 
-			setUnitPrice(String(initSellingPrice));
-			setDiscount(String(initDiscount));
-			setDiscountType(initDiscountType);
+			const mainNumericConversion = isUnitBase
+				? 1
+				: parseFloat(
+						String(
+							initialUnit.baseQuantity ||
+								initialUnit.conversionFactor ||
+								1,
+						),
+					) || 1;
+
+			const mainBasePriceNum =
+				parseFloat(
+					String(
+						resolvedMainBaseObj?.basePrice ??
+							resolvedMainBaseObj?.unitPrice ??
+							resolvedMainBaseObj?.finalPrice ??
+							resolvedMainBaseObj?.sellPrice ??
+							resolvedMainBaseObj?.price ??
+							product?.sellPrice ??
+							product?.price ??
+							0,
+					),
+				) || 0;
+			const mainListPrice = calculateUnitListPrice(
+				mainBasePriceNum,
+				mainNumericConversion,
+			);
+
+			const resolveEntryPricing = (
+				source: any,
+				calculatedListPrice: number,
+				fallbackSelling: number,
+				fallbackDiscount: number,
+				fallbackType: DiscountType,
+			): {
+				unitPrice: string;
+				discount: string;
+				discountType: DiscountType;
+				originalPrice?: string;
+			} => {
+				const rawStoredBase = parseFloat(
+					String(source?.basePrice ?? ""),
+				);
+				const hasStoredBase = !isNaN(rawStoredBase) && rawStoredBase > 0;
+				const effectiveOriginal = hasStoredBase
+					? rawStoredBase
+					: calculatedListPrice;
+
+				const rawSelling = parseFloat(
+					String(
+						source?.finalPrice ??
+							source?.unitPrice ??
+							source?.unit_price ??
+							source?.sellPrice ??
+							source?.price ??
+							"",
+					),
+				);
+				const hasExplicitSelling = !isNaN(rawSelling) && rawSelling > 0;
+				const dtype = normalizeDiscountType(
+					source?.discountType ?? source?.discount_type ?? fallbackType,
+				);
+				const rawDisc = parseFloat(String(source?.discount ?? ""));
+				const hasExplicitDiscount =
+					source?.discount !== undefined &&
+					source?.discount !== null &&
+					source?.discount !== "" &&
+					!isNaN(rawDisc) &&
+					rawDisc >= 0;
+
+				let selling = hasExplicitSelling ? rawSelling : fallbackSelling;
+				let disc = hasExplicitDiscount ? rawDisc : fallbackDiscount;
+
+				if (!hasExplicitSelling && effectiveOriginal > 0) {
+					selling =
+						disc > 0
+							? calculateUnitFinalPrice(effectiveOriginal, disc, dtype)
+							: effectiveOriginal;
+				}
+
+				if (
+					!hasExplicitDiscount &&
+					effectiveOriginal > 0 &&
+					selling > 0 &&
+					selling < effectiveOriginal
+				) {
+					disc = calculateUnitDiscount(effectiveOriginal, selling, dtype);
+				}
+
+				return {
+					unitPrice:
+						selling > 0
+							? selling.toFixed(2)
+							: String(fallbackSelling || 0),
+					discount: String(disc),
+					discountType: dtype,
+					originalPrice: hasStoredBase ? rawStoredBase.toFixed(2) : undefined,
+				};
+			};
+
+			const initSellingPrice =
+				parseFloat(
+					String(
+						initialUnit.finalPrice ??
+							initialUnit.unitPrice ??
+							initialUnit.price ??
+							initialUnit.sellPrice ??
+							0,
+					),
+				) || 0;
+			const initDiscountType = normalizeDiscountType(initialUnit.discountType);
+			const initDiscount =
+				parseFloat(
+					String(
+						initialUnit.discount !== undefined && initialUnit.discount !== null
+							? initialUnit.discount
+							: "0",
+					),
+				) || 0;
+
+			const mainResolved = resolveEntryPricing(
+				initialUnit,
+				mainListPrice,
+				initSellingPrice,
+				initDiscount,
+				initDiscountType,
+			);
+
+			setUnitPrice(mainResolved.unitPrice);
+			setStoredMainOriginalPrice(mainResolved.originalPrice ?? null);
+			setDiscount(mainResolved.discount);
+			setDiscountType(mainResolved.discountType);
 			setSellable(
 				initialUnit.sellable !== undefined ? !!initialUnit.sellable : true,
 			);
@@ -331,18 +456,15 @@ export function MapProductUnitModal({
 
 			const initialVMap: Record<
 				string | number,
-				{ unitPrice: string; discount: string; discountType: DiscountType }
+				{
+					unitPrice: string;
+					discount: string;
+					discountType: DiscountType;
+					originalPrice?: string;
+				}
 			> = {};
 			if (productVariants.length > 0) {
-				const numericConversion = isUnitBase
-					? 1
-					: parseFloat(
-							String(
-								initialUnit.baseQuantity ||
-									initialUnit.conversionFactor ||
-									1,
-							),
-						) || 1;
+				const numericConversion = mainNumericConversion;
 
 				productVariants.forEach((v: any) => {
 					let matchedVp: any = null;
@@ -361,54 +483,33 @@ export function MapProductUnitModal({
 							rawVariantPrices[String(v.id)];
 					}
 
-					if (matchedVp) {
-						const vpSelling = parseFloat(
-							String(
-								matchedVp.finalPrice ??
-									matchedVp.unitPrice ??
-									matchedVp.unit_price ??
-									matchedVp.price ??
-									0,
-							),
-						) || 0;
-						const vpDisc = parseFloat(String(matchedVp.discount ?? 0)) || 0;
-						const vpType = normalizeDiscountType(
-							matchedVp.discountType ||
-								matchedVp.discount_type ||
-								initialUnit.discountType,
-						);
+					// Fallback to variant's own units / unitPrices list (GET /products/:id returns per-variant units)
+					const vUnitsList =
+						v?.units || v?.unitPrices || v?.unit_prices || v?.variantUnits;
+					const matchedVUnit = Array.isArray(vUnitsList)
+						? vUnitsList.find(
+								(vu: any) =>
+									String(vu.unitId ?? vu.unit_id ?? vu.id ?? "") === uId ||
+									(!isNaN(Number(vu.unitId ?? vu.unit_id ?? vu.id)) &&
+										!isNaN(Number(uId)) &&
+										Number(vu.unitId ?? vu.unit_id ?? vu.id) === Number(uId)),
+							)
+						: null;
 
-						initialVMap[v.id] = {
-							unitPrice: String(vpSelling),
-							discount: String(vpDisc),
-							discountType: vpType,
-						};
-					} else {
-						const vBasePrice = getVariantBasePrice(v);
-						const vListPrice = calculateUnitListPrice(
-							vBasePrice,
-							numericConversion,
-						);
-						const calculatedPrice =
-							vListPrice > 0
-								? initDiscount > 0
-									? calculateUnitFinalPrice(
-											vListPrice,
-											initDiscount,
-											initDiscountType,
-										)
-									: vListPrice
-								: initSellingPrice;
+					const vpSource = matchedVp || matchedVUnit;
+					const vBasePrice = getVariantBasePrice(v, resolvedMainBaseObj);
+					const vListPrice = calculateUnitListPrice(
+						vBasePrice,
+						numericConversion,
+					);
 
-						initialVMap[v.id] = {
-							unitPrice:
-								calculatedPrice > 0
-									? calculatedPrice.toFixed(2)
-									: String(initSellingPrice),
-							discount: String(initDiscount),
-							discountType: initDiscountType,
-						};
-					}
+					initialVMap[v.id] = resolveEntryPricing(
+						vpSource || initialUnit,
+						vListPrice,
+						parseFloat(mainResolved.unitPrice) || initSellingPrice,
+						parseFloat(mainResolved.discount) || initDiscount,
+						mainResolved.discountType,
+					);
 				});
 			}
 			setVariantPrices(initialVMap);
@@ -447,6 +548,7 @@ export function MapProductUnitModal({
 			setBaseUnitId(defaultBaseId);
 			setBaseQuantity("1");
 			setUnitPrice(String(basePriceVal));
+			setStoredMainOriginalPrice(null);
 			setDiscount("0");
 			setDiscountType("PERCENTAGE");
 			setSellable(true);
@@ -455,7 +557,12 @@ export function MapProductUnitModal({
 
 			const initialVMap: Record<
 				string | number,
-				{ unitPrice: string; discount: string; discountType: DiscountType }
+				{
+					unitPrice: string;
+					discount: string;
+					discountType: DiscountType;
+					originalPrice?: string;
+				}
 			> = {};
 			if (productVariants.length > 0) {
 				productVariants.forEach((v: any) => {
@@ -614,7 +721,16 @@ export function MapProductUnitModal({
 		return primaryPrice;
 	}, [selectedBaseUnit, primaryBaseUnit, product]);
 
-	const unitListPrice = calculateUnitListPrice(baseUnitPrice, numericQty);
+	const calculatedMainListPrice = calculateUnitListPrice(
+		baseUnitPrice,
+		numericQty,
+	);
+	const unitListPrice =
+		storedMainOriginalPrice !== null &&
+		!isNaN(parseFloat(storedMainOriginalPrice)) &&
+		parseFloat(storedMainOriginalPrice) > 0
+			? parseFloat(storedMainOriginalPrice)
+			: calculatedMainListPrice;
 
 	// Helper to resolve a variant's base price in the selected baseUnit (field 'baseUnit' selected above)
 	const getVariantBasePrice = (v: any, baseUnitOverride?: any): number => {
@@ -800,6 +916,13 @@ export function MapProductUnitModal({
 		return calculateUnitListPrice(vBase, numericQty);
 	};
 
+	// Effective Original Price ($) for a variant row (uses stored basePrice in Edit mode until recalculated)
+	const getEffectiveVariantListPrice = (v: any): number => {
+		const stored = parseFloat(variantPrices[v?.id]?.originalPrice || "");
+		if (!isNaN(stored) && stored > 0) return stored;
+		return v ? getVariantListPrice(v) : unitListPrice;
+	};
+
 	// Main Form: two-way calculation for selling price change
 	const handleSellingPriceChange = (newPriceStr: string) => {
 		setUnitPrice(newPriceStr);
@@ -846,56 +969,60 @@ export function MapProductUnitModal({
 		}
 	};
 
+	const applyConversionToPrices = (
+		refBasePrice: number,
+		qtyNum: number,
+		baseObjOverride?: any,
+	) => {
+		setStoredMainOriginalPrice(null);
+		if (refBasePrice > 0 && qtyNum > 0) {
+			const newListPrice = calculateUnitListPrice(refBasePrice, qtyNum);
+			const numericD = parseFloat(discount) || 0;
+			const nextUnitPrice =
+				numericD > 0
+					? calculateUnitFinalPrice(newListPrice, numericD, discountType)
+					: newListPrice;
+			setUnitPrice(nextUnitPrice.toFixed(2));
+		}
+
+		if (productVariants.length > 0 && qtyNum > 0) {
+			setVariantPrices((prev) => {
+				const updated = { ...prev };
+				productVariants.forEach((v: any) => {
+					const vBase = getVariantBasePrice(v, baseObjOverride);
+					const vList = calculateUnitListPrice(vBase, qtyNum);
+					const current = prev[v.id];
+					const currentDiscount = parseFloat(current?.discount || "0") || 0;
+					if (!current || currentDiscount === 0) {
+						updated[v.id] = {
+							unitPrice: vList > 0 ? vList.toFixed(2) : "0",
+							discount: "0",
+							discountType: current?.discountType || "PERCENTAGE",
+						};
+					} else {
+						const finalP = calculateUnitFinalPrice(
+							vList,
+							currentDiscount,
+							current.discountType,
+						);
+						updated[v.id] = {
+							...current,
+							originalPrice: undefined,
+							unitPrice: finalP > 0 ? finalP.toFixed(2) : "0",
+						};
+					}
+				});
+				return updated;
+			});
+		}
+	};
+
 	// Main Form: conversion multiplier change
 	const handleBaseQuantityChange = (newQtyStr: string) => {
 		setBaseQuantity(newQtyStr);
 		const newQty = parseFloat(newQtyStr);
 		if (!isNaN(newQty) && newQty > 0) {
-			if (baseUnitPrice > 0) {
-				const newListPrice = calculateUnitListPrice(baseUnitPrice, newQty);
-				const numericD = parseFloat(discount) || 0;
-				if (numericD > 0) {
-					const finalP = calculateUnitFinalPrice(
-						newListPrice,
-						numericD,
-						discountType,
-					);
-					setUnitPrice(finalP.toFixed(2));
-				} else {
-					setUnitPrice(newListPrice.toFixed(2));
-				}
-			}
-
-			// Update variant prices for variants whose discount is 0 or uncustomized
-			if (productVariants.length > 0) {
-				setVariantPrices((prev) => {
-					const updated = { ...prev };
-					productVariants.forEach((v: any) => {
-						const vBase = getVariantBasePrice(v);
-						const vList = calculateUnitListPrice(vBase, newQty);
-						const current = prev[v.id];
-						const currentDiscount = parseFloat(current?.discount || "0") || 0;
-						if (!current || currentDiscount === 0) {
-							updated[v.id] = {
-								unitPrice: vList > 0 ? vList.toFixed(2) : "0",
-								discount: "0",
-								discountType: current?.discountType || "PERCENTAGE",
-							};
-						} else {
-							const finalP = calculateUnitFinalPrice(
-								vList,
-								currentDiscount,
-								current.discountType,
-							);
-							updated[v.id] = {
-								...current,
-								unitPrice: finalP > 0 ? finalP.toFixed(2) : "0",
-							};
-						}
-					});
-					return updated;
-				});
-			}
+			applyConversionToPrices(baseUnitPrice, newQty);
 		}
 	};
 
@@ -916,52 +1043,7 @@ export function MapProductUnitModal({
 						baseUnitPrice,
 				),
 			) || 0;
-
-		if (newBasePrice > 0 && numericQty > 0) {
-			const newListPrice = calculateUnitListPrice(newBasePrice, numericQty);
-			const numericD = parseFloat(discount) || 0;
-			if (numericD > 0) {
-				const finalP = calculateUnitFinalPrice(
-					newListPrice,
-					numericD,
-					discountType,
-				);
-				setUnitPrice(finalP.toFixed(2));
-			} else {
-				setUnitPrice(newListPrice.toFixed(2));
-			}
-		}
-
-		// Update variant prices when baseUnit changes
-		if (productVariants.length > 0) {
-			setVariantPrices((prev) => {
-				const updated = { ...prev };
-				productVariants.forEach((v: any) => {
-					const vBase = getVariantBasePrice(v, newBaseObj);
-					const vList = calculateUnitListPrice(vBase, numericQty);
-					const current = prev[v.id];
-					const currentDiscount = parseFloat(current?.discount || "0") || 0;
-					if (!current || currentDiscount === 0) {
-						updated[v.id] = {
-							unitPrice: vList > 0 ? vList.toFixed(2) : "0",
-							discount: "0",
-							discountType: current?.discountType || "PERCENTAGE",
-						};
-					} else {
-						const finalP = calculateUnitFinalPrice(
-							vList,
-							currentDiscount,
-							current.discountType,
-						);
-						updated[v.id] = {
-							...current,
-							unitPrice: finalP > 0 ? finalP.toFixed(2) : "0",
-						};
-					}
-				});
-				return updated;
-			});
-		}
+		applyConversionToPrices(newBasePrice, numericQty, newBaseObj);
 	};
 
 	// Auto-multiply Base Price button action
@@ -970,10 +1052,11 @@ export function MapProductUnitModal({
 			toast.error("Base price or conversion quantity is missing.");
 			return;
 		}
+		setStoredMainOriginalPrice(null);
 		const numericD = parseFloat(discount) || 0;
 		if (numericD > 0) {
 			const finalP = calculateUnitFinalPrice(
-				unitListPrice,
+				calculatedMainListPrice,
 				numericD,
 				discountType,
 			);
@@ -982,9 +1065,9 @@ export function MapProductUnitModal({
 				`Calculated price: $${finalP.toFixed(2)} (${numericD}${discountType === "PERCENTAGE" ? "%" : "$"} discount applied)`,
 			);
 		} else {
-			setUnitPrice(unitListPrice.toFixed(2));
+			setUnitPrice(calculatedMainListPrice.toFixed(2));
 			setDiscount("0");
-			toast.success(`Calculated price: $${unitListPrice.toFixed(2)}`);
+			toast.success(`Calculated price: $${calculatedMainListPrice.toFixed(2)}`);
 		}
 	};
 
@@ -997,7 +1080,7 @@ export function MapProductUnitModal({
 		const v =
 			vObj ||
 			productVariants.find((pv: any) => String(pv.id) === String(variantId));
-		const vList = v ? getVariantListPrice(v) : unitListPrice;
+		const vList = getEffectiveVariantListPrice(v);
 		const currentState = variantPrices[variantId] || {
 			unitPrice: String(unitPrice || 0),
 			discount: discount || "0",
@@ -1034,7 +1117,7 @@ export function MapProductUnitModal({
 		const v =
 			vObj ||
 			productVariants.find((pv: any) => String(pv.id) === String(variantId));
-		const vList = v ? getVariantListPrice(v) : unitListPrice;
+		const vList = getEffectiveVariantListPrice(v);
 		const currentState = variantPrices[variantId] || {
 			unitPrice: String(unitPrice || 0),
 			discount: discount || "0",
@@ -1075,7 +1158,7 @@ export function MapProductUnitModal({
 		const v =
 			vObj ||
 			productVariants.find((pv: any) => String(pv.id) === String(variantId));
-		const vList = v ? getVariantListPrice(v) : unitListPrice;
+		const vList = getEffectiveVariantListPrice(v);
 		const currentState = variantPrices[variantId] || {
 			unitPrice: String(unitPrice || 0),
 			discount: discount || "0",
@@ -1166,12 +1249,18 @@ export function MapProductUnitModal({
 	const handleApplyQuickDiscountPercent = (pct: number) => {
 		const updated: Record<
 			string | number,
-			{ unitPrice: string; discount: string; discountType: DiscountType }
+			{
+				unitPrice: string;
+				discount: string;
+				discountType: DiscountType;
+				originalPrice?: string;
+			}
 		> = {};
 		productVariants.forEach((v: any) => {
-			const vList = getVariantListPrice(v) || parseFloat(unitPrice) || 0;
+			const vList = getEffectiveVariantListPrice(v) || parseFloat(unitPrice) || 0;
 			const discounted = calculateUnitFinalPrice(vList, pct, "PERCENTAGE");
 			updated[v.id] = {
+				...variantPrices[v.id],
 				unitPrice: discounted.toFixed(2),
 				discount: String(pct),
 				discountType: "PERCENTAGE",
@@ -1221,7 +1310,7 @@ export function MapProductUnitModal({
 		if (!isSamePrice && productVariants.length > 0) {
 			formattedVariantPrices = productVariants.map((v: any) => {
 				const vState = variantPrices[v.id];
-				const vList = getVariantListPrice(v);
+				const vList = getEffectiveVariantListPrice(v);
 				const rawPrice = parseFloat(vState?.unitPrice ?? unitPrice) || 0;
 				const rawDiscount = parseFloat(vState?.discount ?? discount) || 0;
 				const vDiscType = vState?.discountType ?? discountType;
@@ -1235,6 +1324,7 @@ export function MapProductUnitModal({
 
 				return {
 					variantId: Number(v.id),
+					...(vList > 0 ? { basePrice: Number(vList.toFixed(2)) } : {}),
 					unitPrice: vNormalized.unitPrice,
 					discount: vNormalized.discount,
 					discountType: vNormalized.discountType,
@@ -1278,6 +1368,10 @@ export function MapProductUnitModal({
 			baseQuantity: effectiveBaseQuantity,
 			parentUnitId: parentUnitIdVal,
 			parentQuantity: parentQuantityVal,
+			basePrice:
+				useMainUnitPricing && unitListPrice > 0
+					? Number(unitListPrice.toFixed(2))
+					: null,
 			unitPrice: useMainUnitPricing ? mainNormalized.unitPrice : null,
 			discount: useMainUnitPricing ? mainNormalized.discount : null,
 			discountType: useMainUnitPricing ? mainNormalized.discountType : undefined,
@@ -1698,7 +1792,7 @@ export function MapProductUnitModal({
 								discountType: discountType,
 							};
 							const vBasePrice = getVariantBasePrice(v);
-							const vListPrice = calculateUnitListPrice(vBasePrice, numericQty);
+							const vListPrice = getEffectiveVariantListPrice(v);
 							const vPriceNum = parseFloat(vState.unitPrice) || 0;
 							const vEffectiveBase =
 								numericQty > 0 ? vPriceNum / numericQty : 0;

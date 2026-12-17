@@ -27,6 +27,7 @@ import {
 	Loader2,
 	ShieldCheck,
 	RotateCcw,
+	PackageCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -37,6 +38,7 @@ interface ImportDetailsDrawerProps {
 	onClose: () => void;
 	onEdit?: (importData: InventoryImport) => void;
 	onReturn?: (importData: InventoryImport) => void;
+	onReceive?: (importData: InventoryImport) => void;
 }
 
 function SafeThumb({ src, alt }: { src?: string; alt?: string }) {
@@ -68,6 +70,7 @@ export function ImportDetailsDrawer({
 	onClose,
 	onEdit,
 	onReturn,
+	onReceive,
 }: ImportDetailsDrawerProps) {
 	const [copied, setCopied] = useState(false);
 
@@ -212,6 +215,20 @@ export function ImportDetailsDrawer({
 						label="Print Slip"
 						icon={<Printer className="h-4 w-4 shrink-0 text-slate-500" />}
 					/>
+					{onReceive &&
+						(importData.status || "").toUpperCase() === "DRAFT" && (
+							<Button
+								variant="outline"
+								onClick={() => {
+									onClose();
+									onReceive(importData);
+								}}
+								className="h-9 px-3 rounded-lg text-xs font-semibold gap-1.5 border-emerald-200 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-900/60 dark:text-emerald-400 dark:hover:bg-emerald-950/40 cursor-pointer"
+							>
+								<PackageCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+								<span>Receive Goods</span>
+							</Button>
+						)}
 					{onReturn && (
 						<Button
 							variant="outline"

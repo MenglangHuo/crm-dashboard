@@ -1192,7 +1192,8 @@ export default function CompaniesPage() {
 					<ModernModalFooter>
 						<ModernModalCancelButton onClick={() => setIsCreateOpen(false)} />
 						<ModernButton
-						    size="lg"
+							type="submit"
+							size="lg"
 							form="create-company-form"
 							isLoading={createMutation.isPending}
 						>

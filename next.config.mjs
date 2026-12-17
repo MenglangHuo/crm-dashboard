@@ -91,6 +91,20 @@ const nextConfig = {
 			});
 		}
 
+		const aiAgentBackend = (
+			process.env.AI_AGENT_BACKEND_URL ||
+			process.env.NEXT_PUBLIC_AI_AGENT_URL ||
+			(process.env.NODE_ENV === "production" ? "" : "http://localhost:8095")
+		)
+			.trim()
+			.replace(/\/+(api(\/v1)?)?\/?$/, "");
+		if (aiAgentBackend) {
+			rules.push({
+				source: "/api/ai/:path*",
+				destination: `${aiAgentBackend}/api/v1/:path*`,
+			});
+		}
+
 		return {
 			fallback: rules,
 		};

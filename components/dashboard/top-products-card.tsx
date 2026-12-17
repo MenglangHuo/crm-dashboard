@@ -49,6 +49,8 @@ export function TopProductsCard({
 			totalQuantity: Number(
 				p.totalQuantity ?? p.total_quantity ?? p.quantity ?? p.qty ?? 0,
 			),
+			revenueBasis: p.revenueBasis || "NET_SALES_EXCL_TAX",
+			quantityBasis: p.quantityBasis || "BASE_UNIT",
 		}));
 	}, [byRevenue]);
 
@@ -65,6 +67,8 @@ export function TopProductsCard({
 			totalQuantity: Number(
 				p.totalQuantity ?? p.total_quantity ?? p.quantity ?? p.qty ?? 0,
 			),
+			revenueBasis: p.revenueBasis || "NET_SALES_EXCL_TAX",
+			quantityBasis: p.quantityBasis || "BASE_UNIT",
 		}));
 	}, [byQuantity]);
 
@@ -236,16 +240,32 @@ export function TopProductsCard({
 			</div>
 
 			{/* Footer Link */}
-			<div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs dark:border-slate-800/80">
-				<span className="text-[11px] text-slate-400">
-					{t("dashboard.showingTopItems", {
-						count: items.length,
-						type:
-							mode === "revenue"
-								? t("dashboard.salesRevenue")
-								: t("dashboard.unitsDispatched"),
-					})}
-				</span>
+			<div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800/80">
+				<div className="flex items-center gap-2 min-w-0 flex-wrap">
+					<span className="text-[11px] text-slate-400">
+						{t("dashboard.showingTopItems", {
+							count: items.length,
+							type:
+								mode === "revenue"
+									? t("dashboard.salesRevenue")
+									: t("dashboard.unitsDispatched"),
+						})}
+					</span>
+					{items.length > 0 && (
+						<Badge
+							variant="outline"
+							className="text-[9px] font-medium px-1.5 py-0 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400"
+						>
+							{mode === "revenue"
+								? items[0].revenueBasis === "NET_SALES_EXCL_TAX"
+									? "Net sales excl. tax"
+									: items[0].revenueBasis
+								: items[0].quantityBasis === "BASE_UNIT"
+									? "Base unit"
+									: items[0].quantityBasis}
+						</Badge>
+					)}
+				</div>
 				<Link
 					href="/products"
 					className="inline-flex items-center font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 transition-colors"

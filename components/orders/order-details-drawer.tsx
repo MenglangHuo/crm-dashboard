@@ -481,7 +481,7 @@ export function OrderDetailsDrawer({
 											size="sm"
 											disabled={isSale || !canApproveSale}
 											onClick={() => {
-												setApprovalScope("SALE_MANAGER");
+												setApprovalScope("SALE");
 												setIsApproveOpen(true);
 											}}
 											className="h-9 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs gap-1.5 disabled:opacity-50"
@@ -654,7 +654,7 @@ export function OrderDetailsDrawer({
 										setApprovalScope("AUTO");
 										setIsApproveOpen(true);
 									} else if (canApproveSale && !order.saleManagerApproved) {
-										setApprovalScope("SALE_MANAGER");
+										setApprovalScope("SALE");
 										setIsApproveOpen(true);
 									} else if (canVerifyStock) {
 										setIsVerifyOpen(true);
@@ -1330,7 +1330,7 @@ export function OrderDetailsDrawer({
 														size="sm"
 														disabled={isSale || !canApproveSale}
 														onClick={() => {
-															setApprovalScope("SALE_MANAGER");
+															setApprovalScope("SALE");
 															setIsApproveOpen(true);
 														}}
 														className="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-xs rounded-xl font-bold shadow-xs disabled:opacity-50"
